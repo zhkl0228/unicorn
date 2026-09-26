@@ -112,12 +112,18 @@ static inline void jit_write_protect(int enabled)
     return pthread_jit_write_protect_np(enabled);
 }
 
+/*
+ * A call the callback made hands the thread back in the state the callback
+ * called it in, which a runtime the callback runs in may have changed: the
+ * state of unicorn is restored with its record as well.
+ */
 #define JIT_CALLBACK_GUARD(x)                       \
 {                                                   \
     bool executable = uc->current_executable;       \
     assert_executable(executable);                  \
     x;                                              \
     jit_write_protect(executable);                  \
+    uc->current_executable = executable;            \
 }                                                   \
 
 
@@ -127,6 +133,7 @@ static inline void jit_write_protect(int enabled)
     assert_executable(executable);                      \
     var = x;                                            \
     jit_write_protect(executable);                      \
+    uc->current_executable = executable;                \
 }                                                       \
 
 

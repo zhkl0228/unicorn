@@ -1032,6 +1032,78 @@ static void test_arm_svc_hvc_syndrome(void)
     OK(uc_close(uc));
 }
 
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <pthread.h>
+
+static bool test_arm_jit_log_fetch(uc_engine *uc, uc_mem_type type,
+                                   uint64_t address, int size, int64_t value,
+                                   void *user_data)
+{
+    uint32_t pc;
+
+    if (user_data != NULL) {
+        // A hook of a runtime with its own JIT (e.g. a JVM), which runs in
+        // execute mode
+        pthread_jit_write_protect_np(1);
+    }
+    OK(uc_reg_read(uc, UC_ARM_REG_PC, &pc));
+    return false;
+}
+
+static bool test_arm_jit_map_fetch(uc_engine *uc, uc_mem_type type,
+                                   uint64_t address, int size, int64_t value,
+                                   void *user_data)
+{
+    // The second halfword of add.w r0, r0, #41
+    OK(uc_mem_map(uc, 0x11000, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, 0x11000, "\x29\x00", 2));
+    return true;
+}
+
+// The second halfword of a Thumb instruction is in an unmapped page: the hooks
+// of its fetch run while unicorn translates, in write mode. The first one makes
+// a nested call and leaves the fetch to the second one, which maps the page;
+// the code is then stored in write mode.
+static void test_arm_nested_calls_in_translation_hooks_run(void *user_data)
+{
+    uc_engine *uc;
+    uc_hook h1, h2;
+    // movs r0, #1 ; add.w r0, r0, #41 (first halfword)
+    char code[] = "\x01\x20\x00\xf1";
+    uint32_t r0;
+
+    if (!pthread_jit_write_protect_supported_np()) {
+        return;
+    }
+
+    OK(uc_open(UC_ARCH_ARM, UC_MODE_THUMB, &uc));
+    OK(uc_mem_map(uc, 0x10000, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, 0x10ffc, code, sizeof(code) - 1));
+    OK(uc_hook_add(uc, &h1, UC_HOOK_MEM_FETCH_UNMAPPED, test_arm_jit_log_fetch,
+                   user_data, 1, 0));
+    OK(uc_hook_add(uc, &h2, UC_HOOK_MEM_FETCH_UNMAPPED, test_arm_jit_map_fetch,
+                   NULL, 1, 0));
+
+    // The caller runs in execute mode, as a runtime with its own JIT does
+    pthread_jit_write_protect_np(1);
+    OK(uc_emu_start(uc, 0x10ffc | 1, 0x11002, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R0, &r0));
+    TEST_CHECK(r0 == 42);
+
+    OK(uc_close(uc));
+}
+
+static void test_arm_nested_calls_in_translation_hooks(void)
+{
+    test_arm_nested_calls_in_translation_hooks_run(NULL);
+}
+
+static void test_arm_nested_calls_in_translation_hooks_in_foreign_runtime(void)
+{
+    test_arm_nested_calls_in_translation_hooks_run((void *)1);
+}
+#endif
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1063,4 +1135,10 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_cp15_c1_c0_2", test_arm_cp15_c1_c0_2},
              {"test_arm_v7_lpae", test_arm_v7_lpae},
              {"test_arm_svc_hvc_syndrome", test_arm_svc_hvc_syndrome},
+#if defined(__APPLE__) && defined(__aarch64__)
+             {"test_arm_nested_calls_in_translation_hooks",
+              test_arm_nested_calls_in_translation_hooks},
+             {"test_arm_nested_calls_in_translation_hooks_in_foreign_runtime",
+              test_arm_nested_calls_in_translation_hooks_in_foreign_runtime},
+#endif
              {NULL, NULL}};

@@ -37,41 +37,42 @@ static uc_err uc_restore_latest_snapshot(uc_engine *uc);
 
 #if defined(__APPLE__) && defined(HAVE_PTHREAD_JIT_PROTECT) &&                 \
     (defined(__arm__) || defined(__aarch64__))
-static void save_jit_state(uc_engine *uc)
+// Every call hands the thread back in the state it was called in, a nested
+// call as well. A nested call is made from a hook, which unicorn calls in the
+// state it is in, write mode while it translates code, and which may run in a
+// runtime (e.g. a JVM) that toggles the same per-thread state itself and
+// relies on getting it back.
+static bool save_jit_state(uc_engine *uc)
 {
-    if (!uc->nested) {
-        uc->thread_executable_entry = thread_executable();
-        uc->current_executable = uc->thread_executable_entry;
-    }
+    bool executable = thread_executable();
 
+    uc->current_executable = executable;
     uc->nested += 1;
+    return executable;
 }
 
-static void restore_jit_state(uc_engine *uc)
+static void restore_jit_state_to(uc_engine *uc, bool executable)
 {
     assert(uc->nested > 0);
-    if (uc->nested == 1) {
-        assert_executable(uc->current_executable);
-        if (uc->current_executable != uc->thread_executable_entry) {
-            if (uc->thread_executable_entry) {
-                jit_write_protect(true);
-            } else {
-                jit_write_protect(false);
-            }
-        }
-    }
+    jit_write_protect(executable);
+    uc->current_executable = executable;
     uc->nested -= 1;
 }
 #else
-static void save_jit_state(uc_engine *uc)
+static bool save_jit_state(uc_engine *uc)
 {
     (void)uc;
+    return false;
 }
-static void restore_jit_state(uc_engine *uc)
+static void restore_jit_state_to(uc_engine *uc, bool executable)
 {
     (void)uc;
+    (void)executable;
 }
 #endif
+
+// Restores the state saved by the UC_INIT of the calling function
+#define restore_jit_state(uc) restore_jit_state_to(uc, jit_entry_state)
 
 static void *hook_insert(struct list *l, struct hook *h)
 {
@@ -245,7 +246,7 @@ bool uc_arch_supported(uc_arch arch)
 }
 
 #define UC_INIT(uc)                                                            \
-    save_jit_state(uc);                                                        \
+    bool jit_entry_state = save_jit_state(uc);                                 \
     if (unlikely(!(uc)->init_done)) {                                          \
         int __init_ret = uc_init_engine(uc);                                   \
         if (unlikely(__init_ret != UC_ERR_OK)) {                               \
@@ -1086,15 +1087,14 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     uc->timed_out = false;
     uc->first_tb = true;
 
-    // Avoid nested uc_emu_start saves wrong jit states.
-    if (uc->nested_level == 0) {
-        UC_INIT(uc);
-    }
+    // Nested calls come from hooks and must restore the jit state on return as well.
+    UC_INIT(uc);
 
     // Advance the nested levels. We must decrease the level count by one when
     // we return from uc_emu_start.
     if (uc->nested_level >= UC_MAX_NESTED_LEVEL) {
         // We can't support so many nested levels.
+        restore_jit_state(uc);
         return UC_ERR_RESOURCE;
     }
     uc->nested_level++;
@@ -1211,6 +1211,7 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
         uc->hook_insert = 0;
         if (err != UC_ERR_OK) {
             uc->nested_level--;
+            restore_jit_state(uc);
             return err;
         }
     }
@@ -1237,9 +1238,9 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
         // remove hooks to delete
         // make sure we delete all hooks at the first level.
         clear_deleted_hooks(uc);
-
-        restore_jit_state(uc);
     }
+
+    restore_jit_state(uc);
 
     if (timeout) {
         // wait for the timer to finish
@@ -2774,7 +2775,7 @@ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...)
             int *model = va_arg(args, int *);
             *model = uc->cpu_model;
 
-            save_jit_state(uc);
+            restore_jit_state(uc);
         } else {
             int model = va_arg(args, int);
 
@@ -2905,7 +2906,7 @@ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...)
         break;
     }
 
-    case UC_CTL_TB_FLUSH:
+    case UC_CTL_TB_FLUSH: {
 
         UC_INIT(uc);
 
@@ -2917,8 +2918,9 @@ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...)
 
         restore_jit_state(uc);
         break;
+    }
 
-    case UC_CTL_TLB_FLUSH:
+    case UC_CTL_TLB_FLUSH: {
 
         UC_INIT(uc);
 
@@ -2930,6 +2932,7 @@ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...)
 
         restore_jit_state(uc);
         break;
+    }
 
     case UC_CTL_TLB_TYPE: {
 
@@ -2962,7 +2965,7 @@ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...)
         break;
     }
 
-    case UC_CTL_CONTEXT_MODE:
+    case UC_CTL_CONTEXT_MODE: {
 
         UC_INIT(uc);
 
@@ -2976,6 +2979,7 @@ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...)
 
         restore_jit_state(uc);
         break;
+    }
 
     default:
         err = UC_ERR_ARG;
