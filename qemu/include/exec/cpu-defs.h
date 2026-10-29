@@ -141,6 +141,11 @@ typedef struct CPUIOTLBEntry {
      */
     hwaddr addr;
     MemTxAttrs attrs;
+#if UINTPTR_MAX == UINT64_MAX
+    /* Direct RAM section in the same dispatch, valid only with this TLB tag.
+     * This occupies existing tail padding on the supported 64-bit hosts. */
+    uint32_t ram_section_index;
+#endif
 } CPUIOTLBEntry;
 
 /*
