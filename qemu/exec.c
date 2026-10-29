@@ -1494,6 +1494,16 @@ MemoryRegionSection *iotlb_to_section(CPUState *cpu,
     return &sections[index & ~TARGET_PAGE_MASK];
 }
 
+/* The caller must hold a matching valid RAM TLB entry whose fill proved
+ * membership in this global dispatch.  Never retain the returned pointer
+ * across a callback, refill or topology change. */
+MemoryRegion *memory_region_from_cached_ram_section(struct uc_struct *uc,
+                                                   uint32_t index)
+{
+    AddressSpaceDispatch *d = address_space_to_dispatch(&uc->address_space_memory);
+    return d->map.sections[index & ~TARGET_PAGE_MASK].mr;
+}
+
 static void io_mem_init(struct uc_struct *uc)
 {
     memory_region_init_io(uc, &uc->io_mem_unassigned, &unassigned_mem_ops, NULL,

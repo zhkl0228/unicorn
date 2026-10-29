@@ -46,6 +46,13 @@ static inline AddressSpaceDispatch *address_space_to_dispatch(AddressSpace *as)
     return flatview_to_dispatch(address_space_to_flatview(as));
 }
 
+#ifdef UNICORN_ARCH_POSTFIX
+#define memory_region_from_cached_ram_section \
+    glue(memory_region_from_cached_ram_section, UNICORN_ARCH_POSTFIX)
+#endif
+MemoryRegion *memory_region_from_cached_ram_section(struct uc_struct *uc,
+                                                   uint32_t index);
+
 FlatView *address_space_get_flatview(AddressSpace *as);
 void flatview_unref(FlatView *view);
 

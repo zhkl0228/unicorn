@@ -2225,7 +2225,7 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
     if (mapping_stable && tlb_hit(uc, tlb_addr_write(entry), addr)) {
         CPUIOTLBEntry *io = &env_tlb(env)->d[mmu_idx].iotlb[index];
         if (io->ram_section_index != UINT32_MAX) {
-            mr = iotlb_to_section(env_cpu(env), io->ram_section_index, io->attrs)->mr;
+            mr = memory_region_from_cached_ram_section(uc, io->ram_section_index);
         }
     }
 #endif
