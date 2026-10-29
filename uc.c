@@ -505,6 +505,7 @@ uc_err uc_close(uc_engine *uc)
         return UC_ERR_OK;
     }
 
+    uc->ram_cache_closing = true;
     // Flush all translation buffers or we leak memory allocated by MMU
     uc->tb_flush(uc);
 
@@ -541,6 +542,11 @@ uc_err uc_close(uc_engine *uc)
         g_free(mr);
     }
     g_array_free(uc->unmapped_regions, true);
+    for (i = 0; i < UC_RAM_CACHE_CAPACITY; i++) {
+        if (uc->ram_cache[i].host) {
+            qemu_anon_ram_free(uc, uc->ram_cache[i].host, uc->ram_cache[i].size);
+        }
+    }
 
     // Thread relateds.
     if (uc->qemu_thread_data) {

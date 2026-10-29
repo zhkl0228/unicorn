@@ -16,6 +16,11 @@
 // The max recursive nested uc_emu_start levels
 #define UC_MAX_NESTED_LEVEL (64)
 
+#define UC_RAM_CACHE_CAPACITY 128
+#define UC_RAM_CACHE_BUDGET (1024 * 1024)
+#define UC_RAM_CACHE_MAX_BLOCK (64 * 1024)
+#define UC_RAM_CACHE_OTHER_BUDGET (64 * 1024)
+
 // These are masks of supported modes for each cpu/arch.
 // They should be updated when changes are made to the uc_mode enum typedef.
 #define UC_MODE_ARM_MASK                                                       \
@@ -434,6 +439,16 @@ struct uc_struct {
     bool skip_sync_pc_on_exit;
     // Keep existing hot-field offsets unchanged.
     uc_write_mem_t write_mem_host;
+    // Private backing only: guest regions are still fully unmapped as usual.
+    struct {
+        void *host;
+        size_t size;
+        uint64_t align;
+    } ram_cache[UC_RAM_CACHE_CAPACITY];
+    size_t ram_cache_bytes;
+    size_t ram_cache_count;
+    size_t ram_cache_other_bytes;
+    bool ram_cache_closing;
 };
 
 // Metadata stub for the variable-size cpu context used with uc_context_*()
