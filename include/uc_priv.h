@@ -432,6 +432,8 @@ struct uc_struct {
     bool thread_executable_entry;
     bool current_executable;
     bool skip_sync_pc_on_exit;
+    // Keep existing hot-field offsets unchanged.
+    uc_write_mem_t write_mem_host;
 };
 
 // Metadata stub for the variable-size cpu context used with uc_context_*()

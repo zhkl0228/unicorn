@@ -970,8 +970,26 @@ uc_err uc_mem_write(uc_engine *uc, uint64_t address, const void *_bytes,
             uint32_t operms = mr->perms;
             uint64_t align = uc->target_page_align;
             if (!(operms & UC_PROT_WRITE)) { // write protected
-                // but this is not the program accessing memory, so temporarily
-                // mark writable
+                if (mr->readonly && mr->ram &&
+                    mr->container == uc->system_memory &&
+                    QTAILQ_EMPTY(&mr->subregions) && uc->snapshot_level == 0 &&
+                    uc->write_mem_host != NULL) {
+                    // Preserve TLB/jump-cache effects without rebuilding an
+                    // unchanged FlatView. Keep ordinary writable access intact.
+                    len = memory_region_len(uc, mr, address, size - count);
+                    uc->tcg_flush_tlb(uc);
+                    bool written = uc->write_mem_host(&uc->address_space_memory,
+                                                       address, bytes, len);
+                    uc->tcg_flush_tlb(uc);
+                    if (!written) {
+                        break;
+                    }
+                    count += len;
+                    address += len;
+                    bytes += len;
+                    continue;
+                }
+                // Host writes may temporarily make other mappings writable.
                 uc->readonly_mem(mr, false);
             }
 
