@@ -18,6 +18,12 @@ target_include_directories(unicorn_java PRIVATE
 set_target_properties(unicorn_java PROPERTIES C_STANDARD 99)
 target_compile_options(unicorn_java PRIVATE -O3 -DNDEBUG)
 
+# The softmmu archives reference common helpers in libunicorn.a.
+# Re-scan the archives on Linux and reject unresolved JNI dependencies.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(unicorn_java PRIVATE "-Wl,--start-group")
+endif()
+
 target_link_libraries(unicorn_java PRIVATE
     ${UNICORN_BUILD}/libunicorn.a
     ${UNICORN_BUILD}/libarm-softmmu.a
@@ -27,5 +33,5 @@ target_link_libraries(unicorn_java PRIVATE
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(unicorn_java PRIVATE rt)
+    target_link_libraries(unicorn_java PRIVATE "-Wl,--end-group" rt m pthread "-Wl,-z,defs")
 endif()
