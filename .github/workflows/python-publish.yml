@@ -11,10 +11,10 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
         platform: [x32, x64]
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
 
     - name: Set up Python
-      uses: actions/setup-python@v2
+      uses: actions/setup-python@v5
       with:
         python-version: '3.x'
 
@@ -46,8 +46,9 @@ jobs:
              cd bindings/python && python setup.py bdist_wheel
         fi
 
-    - uses: actions/upload-artifact@v2
+    - uses: actions/upload-artifact@v4
       with:
+         name: artifact-${{ matrix.os }}-${{ matrix.platform }}
          path: ${{ github.workspace }}/bindings/python/dist/*
 
   publish:
@@ -55,9 +56,10 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags')
     steps:
-      - uses: actions/download-artifact@v2
+      - uses: actions/download-artifact@v4
         with:
-          name: artifact
+          pattern: artifact-*
+          merge-multiple: true
           path: dist
 
       - name: Publish distribution 📦 to PyPI
