@@ -32,6 +32,25 @@ void translator_loop_temp_check(DisasContextBase *db)
 #endif
 }
 
+/*
+ * Unidbg: at the start of an instruction of code translated with memory hooks, whose callbacks run in the middle of an
+ * instruction: when one removed translated code, or moved the pc in an IT block, the TB leaves at this instruction, see
+ * helper_uc_tracecode. A one-byte load and a branch, as uc->leave_requested is rarely set.
+ */
+static void gen_uc_leave_check(TCGContext *tcg_ctx, struct uc_struct *uc, uint64_t pc)
+{
+    TCGLabel *on = gen_new_label(tcg_ctx);
+    TCGv_ptr tflag = tcg_const_ptr(tcg_ctx, &uc->leave_requested);
+    TCGv_i32 tleave = tcg_temp_new_i32(tcg_ctx);
+
+    tcg_gen_ld8u_i32(tcg_ctx, tleave, tflag, 0);
+    tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_EQ, tleave, 0, on);
+    gen_uc_tracecode(tcg_ctx, 0, UC_HOOK_CODE_IDX | UC_HOOK_FLAG_LEAVE, uc, pc);
+    gen_set_label(tcg_ctx, on);
+    tcg_temp_free_i32(tcg_ctx, tleave);
+    tcg_temp_free_ptr(tcg_ctx, tflag);
+}
+
 void translator_loop(const TranslatorOps *ops, DisasContextBase *db,
                      CPUState *cpu, TranslationBlock *tb, int max_insns)
 {
@@ -96,6 +115,10 @@ void translator_loop(const TranslatorOps *ops, DisasContextBase *db,
 
         ops->insn_start(db, cpu);
         tcg_debug_assert(db->is_jmp == DISAS_NEXT);  /* no early exit */
+
+        if (tcg_uc_has_hookmem(tcg_ctx)) {
+            gen_uc_leave_check(tcg_ctx, uc, db->pc_next);
+        }
 
         /* Pass breakpoint hits to target for further processing */
         if (!db->singlestep_enabled

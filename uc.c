@@ -716,6 +716,7 @@ uc_err uc_reg_write(uc_engine *uc, int regid, const void *value)
         // force to quit execution and flush TB
         uc->quit_request = true;
         uc->skip_sync_pc_on_exit = true;
+        uc->leave_requested = true; // Unidbg: see helper_uc_tracecode
         break_translation_loop(uc);
     }
 
@@ -1212,6 +1213,9 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     }
     uc->skip_sync_pc_on_exit = false;
     uc->stop_request = false;
+    // Unidbg: a rerun of helper_uc_tracecode the emulation ended before
+    uc->rerun = false;
+    uc->rerun_block = false;
 
     uc->emu_count = count;
     // remove count hook if counting isn't necessary
@@ -1250,7 +1254,12 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
         enable_emu_timer(uc, timeout * 1000); // microseconds -> nanoseconds
     }
 
+    // Unidbg: the TB a callback started the emulation from leaves when the callback removed translated code, also in
+    // the emulation, see helper_uc_tracecode
+    bool leave = uc->leave_requested;
+    uint64_t removed = uc->tb_removed;
     uc->vm_start(uc);
+    uc->leave_requested = leave || uc->tb_removed != removed;
 
     uc->nested_level--;
 
@@ -2119,6 +2128,18 @@ void helper_uc_traceopcode(struct hook *hook, uint64_t arg1, uint64_t arg2,
     }
 }
 
+// Unidbg: the TB leaves to run the instruction at pc again from new code, the code hooks of serial that ran for it not
+// called again, see helper_uc_tracecode
+static void uc_rerun(struct uc_struct *uc, uint64_t pc, uint64_t serial,
+                     uintptr_t host_pc)
+{
+    uc->rerun = true;
+    uc->rerun_block = true;
+    uc->rerun_pc = pc;
+    uc->rerun_serial = serial;
+    uc->exit_restore(uc, host_pc);
+}
+
 void helper_uc_tracecode(int32_t size, uc_hook_idx index, void *handle,
                          int64_t address);
 void helper_uc_tracecode(int32_t size, uc_hook_idx index, void *handle,
@@ -2145,6 +2166,40 @@ void helper_uc_tracecode(int32_t size, uc_hook_idx index, void *handle,
     //     uc->set_pc(uc, address);
     // }
 
+    // Unidbg: GETPC of exec-all.h, which is per target: the TB the helper returns to
+    uintptr_t host_pc =
+        (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
+
+    // Unidbg: the check of gen_uc_leave_check at an instruction, after a memory hook callback of the one before it
+    // removed translated code, or moved the pc in an IT block, where no check_exit_request follows the access. Unless
+    // the emulation stops, the TB leaves: the instruction runs from new code, see below.
+    if (hook_flags & UC_HOOK_FLAG_LEAVE) {
+        uc->leave_requested = false;
+        if (uc->skip_sync_pc_on_exit) {
+            uc->exit_moved(uc, host_pc);
+        }
+        if (!uc->stop_request) {
+            uc_rerun(uc, address, 0, host_pc);
+        }
+        return;
+    }
+
+    // Unidbg: the first dispatches of a rerun, if at its instruction: its code hooks that ran for it are not called
+    // again, nor the block hooks of the block it starts, which ran or are not for it. Any other dispatch ends the rerun.
+    uint64_t ran_serial = 0;
+    if (uc->rerun) {
+        bool at = (uint64_t)address == uc->rerun_pc;
+        if (index == UC_HOOK_BLOCK_IDX && at && uc->rerun_block) {
+            uc->rerun_block = false;
+            return;
+        }
+        if (index == UC_HOOK_CODE_IDX && at) {
+            ran_serial = uc->rerun_serial;
+        }
+        uc->rerun = false;
+        uc->rerun_block = false;
+    }
+
     // the last callback may already asked to stop emulation
     if (uc->stop_request && !not_allow_stop) {
         return;
@@ -2152,25 +2207,36 @@ void helper_uc_tracecode(int32_t size, uc_hook_idx index, void *handle,
         revert_uc_emu_stop(uc);
     }
 
+    // on invalid block/instruction, call instruction counter (if enable),
+    // then quit
+    if (size == 0) {
+        for (cur = uc->hook[index].head;
+             cur != NULL && (hook = (struct hook *)cur->data); cur = cur->next) {
+            if (hook->to_delete) {
+                continue;
+            }
+            if (index == UC_HOOK_CODE_IDX && uc->count_hook) {
+                // this is the instruction counter (first hook in the list)
+                JIT_CALLBACK_GUARD(((uc_cb_hookcode_t)hook->callback)(
+                    uc, address, size, hook->user_data));
+            }
+            return;
+        }
+        return;
+    }
+
+    uint64_t serial = index == UC_HOOK_CODE_IDX ? ++uc->code_serial : 0;
+    uint64_t removed = uc->tb_removed;
+
     for (cur = uc->hook[index].head;
          cur != NULL && (hook = (struct hook *)cur->data); cur = cur->next) {
         if (hook->to_delete) {
             continue;
         }
 
-        // on invalid block/instruction, call instruction counter (if enable),
-        // then quit
-        if (size == 0) {
-            if (index == UC_HOOK_CODE_IDX && uc->count_hook) {
-                // this is the instruction counter (first hook in the list)
-                JIT_CALLBACK_GUARD(((uc_cb_hookcode_t)hook->callback)(
-                    uc, address, size, hook->user_data));
-            }
-
-            return;
-        }
-
-        if (HOOK_BOUND_CHECK(hook, (uint64_t)address)) {
+        if (HOOK_BOUND_CHECK(hook, (uint64_t)address) &&
+            (ran_serial == 0 || hook->ran_serial != ran_serial)) {
+            hook->ran_serial = serial;
             JIT_CALLBACK_GUARD(((uc_cb_hookcode_t)hook->callback)(
                 uc, address, size, hook->user_data));
         }
@@ -2186,6 +2252,17 @@ void helper_uc_tracecode(int32_t size, uc_hook_idx index, void *handle,
         } else if (!not_allow_stop && uc->stop_request) {
             break;
         }
+    }
+
+    // Unidbg: a callback moved the pc: the TB leaves now, also in an IT block, where no check_exit_request follows
+    if (uc->skip_sync_pc_on_exit) {
+        uc->exit_moved(uc, host_pc);
+    }
+    // Unidbg: a callback removed translated code, here or in an emulation it started, which runs on to the end of its
+    // TB, a loop of them on until it leaves them, without the hooks a callback added: unless the emulation stops, the
+    // instruction runs again from new code, as does the block for a block hook callback
+    if (uc->tb_removed != removed && !uc->stop_request) {
+        uc_rerun(uc, address, serial, host_pc);
     }
 }
 
@@ -2921,6 +2998,12 @@ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...)
                 err = UC_ERR_ARG;
             } else {
                 uc->uc_invalidate_tb(uc, addr, end - addr);
+                // Unidbg: removed by a callback, see helper_uc_tracecode, which must not take a dispatch of new code
+                // for a rerun it has not reached the dispatches of
+                uc->tb_removed++;
+                uc->leave_requested = true;
+                uc->rerun = false;
+                uc->rerun_block = false;
             }
         } else {
             err = UC_ERR_ARG;

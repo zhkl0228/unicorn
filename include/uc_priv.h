@@ -157,6 +157,9 @@ typedef void (*uc_invalidate_tb_t)(struct uc_struct *uc, uint64_t start,
 // Request generating TB at given address
 typedef uc_err (*uc_gen_tb_t)(struct uc_struct *uc, uint64_t pc, uc_tb *out_tb);
 
+// Leave the TB running at the instruction of the host pc, or at the pc a callback wrote
+typedef void (*uc_exit_restore_t)(struct uc_struct *uc, uintptr_t host_pc);
+
 // tb flush
 typedef uc_tcg_flush_tlb uc_tb_flush_t;
 
@@ -175,6 +178,7 @@ struct hook {
     void *callback;      // a uc_cb_* type
     void *user_data;
     GHashTable *hooked_regions; // The regions this hook instrumented on
+    uint64_t ran_serial; // the code hook dispatch that last called it, see helper_uc_tracecode
 };
 
 // Add an inline hook to helper_table
@@ -237,6 +241,8 @@ typedef enum uc_hook_idx {
 // hook flags
 #define UC_HOOK_FLAG_NO_STOP                                                   \
     (1 << 6) // Don't stop emulation in this uc_tracecode.
+// Unidbg: not a dispatch but the check of uc->leave_requested, see gen_uc_leave_check
+#define UC_HOOK_FLAG_LEAVE (1 << 7)
 
 // The rest of bits are reserved for hook flags.
 #define UC_HOOK_FLAG_MASK (~(UC_HOOK_IDX_MASK))
@@ -449,6 +455,16 @@ struct uc_struct {
     size_t ram_cache_count;
     size_t ram_cache_other_bytes;
     bool ram_cache_closing;
+    // Unidbg: a callback removed translated code, or moved the pc: the TB leaves, see helper_uc_tracecode
+    uc_exit_restore_t exit_restore; // at an instruction, which runs from new code
+    uc_exit_restore_t exit_moved;   // at the pc a callback wrote
+    uint64_t tb_removed;    // UC_CTL_TB_REMOVE_CACHE calls
+    uint64_t code_serial;   // the last code hook dispatch
+    bool leave_requested;   // translated code with memory hooks is to leave at its next instruction
+    bool rerun;             // a rerun at rerun_pc: its code hook dispatch skips the hooks of rerun_serial
+    bool rerun_block;       // and its block hook dispatch, before that, runs none
+    uint64_t rerun_pc;
+    uint64_t rerun_serial;  // 0 when no code hook ran
 };
 
 // Metadata stub for the variable-size cpu context used with uc_context_*()

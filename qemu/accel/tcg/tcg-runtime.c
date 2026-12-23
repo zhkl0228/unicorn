@@ -179,8 +179,8 @@ void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
         uc->cpu->tcg_exit_req = 0;
 
         if (uc->skip_sync_pc_on_exit) {
-            uc->skip_sync_pc_on_exit = false;
-            cpu_loop_exit(uc->cpu);
+            // Unidbg: see uc_exit_moved
+            uc->exit_moved(uc, GETPC());
         } else {
             cpu_loop_exit_restore(uc->cpu, GETPC());
         }

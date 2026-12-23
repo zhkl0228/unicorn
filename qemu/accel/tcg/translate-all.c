@@ -1147,6 +1147,40 @@ static void uc_invalidate_tb(struct uc_struct *uc, uint64_t start_addr, size_t l
     tb_invalidate_phys_range(uc, start, end);
 }
 
+/* Unidbg: leave the TB at the instruction of host_pc, as HELPER(check_exit_request) does, see helper_uc_tracecode */
+static void uc_exit_restore(struct uc_struct *uc, uintptr_t host_pc)
+{
+    if (uc->nested_level == 1) {
+        tb_exec_unlock(uc);
+    }
+    cpu_loop_exit_restore(uc->cpu, host_pc);
+}
+
+/*
+ * Unidbg: leave the TB at the pc a callback wrote, as HELPER(check_exit_request) does: the state restored to the
+ * instruction of host_pc, as the pc written may be that instruction's, else the pc written, out of any IT block, which
+ * the state of a TB that started in one would otherwise keep
+ */
+static void uc_exit_moved(struct uc_struct *uc, uintptr_t host_pc)
+{
+    CPUState *cpu = uc->cpu;
+    uint64_t pc = uc->get_pc(uc);
+
+    if (uc->nested_level == 1) {
+        tb_exec_unlock(uc);
+    }
+    cpu->tcg_exit_req = 0;
+    uc->skip_sync_pc_on_exit = false;
+    cpu_restore_state(cpu, host_pc, true);
+    if (uc->get_pc(uc) != pc) {
+        uc->set_pc(uc, pc);
+#ifdef TARGET_ARM
+        ((CPUARMState *)cpu->env_ptr)->condexec_bits = 0;
+#endif
+    }
+    cpu_loop_exit(cpu);
+}
+
 static uc_err uc_gen_tb(struct uc_struct *uc, uint64_t addr, uc_tb *out_tb) 
 {
     TranslationBlock *tb;
@@ -1228,6 +1262,8 @@ void tcg_exec_init(struct uc_struct *uc, uint32_t tb_size)
     uc->uc_invalidate_tb = uc_invalidate_tb;
     uc->uc_gen_tb = uc_gen_tb;
     uc->tb_flush = uc_tb_flush;
+    uc->exit_restore = uc_exit_restore;
+    uc->exit_moved = uc_exit_moved;
 
     /* Inline hooks optimization */
     uc->add_inline_hook = uc_add_inline_hook;
@@ -1492,6 +1528,7 @@ static void do_tb_phys_invalidate(TCGContext *tcg_ctx, TranslationBlock *tb, boo
     uint32_t h;
     tb_page_addr_t phys_pc;
     bool code_gen_locked;
+    int n;
 
     assert_memory_lock();
     code_gen_locked = tb_exec_is_locked(uc);
@@ -1499,6 +1536,14 @@ static void do_tb_phys_invalidate(TCGContext *tcg_ctx, TranslationBlock *tb, boo
 
     /* make sure no further incoming jumps will be chained to this TB */
     tb->cflags = tb->cflags | CF_INVALID;
+
+    /* Unidbg: nor its own jumps out followed: invalidated by a callback that runs in it, the TB would go on into the
+     * TBs it was chained to, invalidated too, a loop of them running on until it leaves them */
+    for (n = 0; n < 2; n++) {
+        if (tb->jmp_dest[n] & ~(uintptr_t)1) {
+            tb_reset_jump(tb, n);
+        }
+    }
 
     /* remove the TB from the hash list */
     phys_pc = tb->page_addr[0] + (tb->pc & ~TARGET_PAGE_MASK);
