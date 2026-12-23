@@ -1164,12 +1164,13 @@ uint64_t HELPER(fjcvtzs)(float64 value, void *vstatus)
         /* While not inexact for IEEE FP, -0.0 is inexact for JavaScript.  */
         inexact = sign;
         if (frac != 0) {
+            /* A denormal flushed to zero clears Z too, as FPToFixedJS has it and the hardware does */
             if (status->flush_inputs_to_zero) {
                 float_raise(float_flag_input_denormal, status);
             } else {
                 float_raise(float_flag_inexact, status);
-                inexact = 1;
             }
+            inexact = 1;
         }
         frac = 0;
     } else if (exp == 0x7ff) {
