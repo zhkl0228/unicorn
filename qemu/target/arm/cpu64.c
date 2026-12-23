@@ -383,6 +383,11 @@ ARMCPU *cpu_aarch64_init(struct uc_struct *uc)
     // Backward compatability to enable FULL 64bits address space.
     env->pstate = PSTATE_MODE_EL1h;
 
+    /* Pointer authentication below EL3 traps to EL3 unless SCR_EL3.API allows
+       it, as the firmware of a kernel that uses it does: PACGA, which no key
+       enable bit turns off, raised an undefined instruction */
+    env->cp15.scr_el3 |= SCR_API;
+
     arm_rebuild_hflags(env);
 
     return cpu;
