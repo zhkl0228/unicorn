@@ -1104,6 +1104,59 @@ static void test_arm_nested_calls_in_translation_hooks_in_foreign_runtime(void)
 }
 #endif
 
+// Unidbg: a pc that the callback of a memory hook writes is taken once the
+// instruction ended, which writes its registers and makes its other accesses,
+// also when it loads the pc itself.
+static void test_arm_mem_hook_write_pc_cb(uc_engine *uc, uc_mem_type type,
+                                          uint64_t address, int size,
+                                          int64_t value, void *user_data)
+{
+    uint32_t pc = code_start + 0x10;
+
+    (*(int *)user_data)++;
+    OK(uc_reg_write(uc, UC_ARM_REG_PC, &pc));
+}
+
+static void test_arm_mem_hook_write_pc_run(uint32_t insn, int accesses)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    // the instruction ; mov r5, #1 (3 times) ; add r6, r6, #1
+    uint32_t code[] = {insn, 0xe3a05001, 0xe3a05001, 0xe3a05001, 0xe2866001};
+    uint32_t data[] = {0x11223344, code_start + 4};
+    uint32_t r1 = code_start + 0x1000;
+    uint32_t r0, r5, r6;
+    int hits = 0;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, (const char *)code,
+                    sizeof(code), UC_CPU_ARM_CORTEX_A15);
+    OK(uc_mem_write(uc, r1, data, sizeof(data)));
+    OK(uc_reg_write(uc, UC_ARM_REG_R1, &r1));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_MEM_READ, test_arm_mem_hook_write_pc_cb,
+                   &hits, 1, 0));
+
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+
+    OK(uc_reg_read(uc, UC_ARM_REG_R0, &r0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R1, &r1));
+    OK(uc_reg_read(uc, UC_ARM_REG_R5, &r5));
+    OK(uc_reg_read(uc, UC_ARM_REG_R6, &r6));
+    TEST_CHECK(hits == accesses);
+    TEST_CHECK(r0 == data[0]);
+    TEST_CHECK(r1 == code_start + 0x1000 + accesses * 4);
+    TEST_CHECK(r5 == 0);
+    TEST_CHECK(r6 == 1);
+
+    OK(uc_close(uc));
+}
+
+static void test_arm_mem_hook_write_pc(void)
+{
+    test_arm_mem_hook_write_pc_run(0xe4910004, 1); // ldr r0, [r1], #4
+    test_arm_mem_hook_write_pc_run(0xe8b10005, 2); // ldm r1!, {r0, r2}
+    test_arm_mem_hook_write_pc_run(0xe8b18001, 2); // ldm r1!, {r0, pc}
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1135,6 +1188,7 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_cp15_c1_c0_2", test_arm_cp15_c1_c0_2},
              {"test_arm_v7_lpae", test_arm_v7_lpae},
              {"test_arm_svc_hvc_syndrome", test_arm_svc_hvc_syndrome},
+             {"test_arm_mem_hook_write_pc", test_arm_mem_hook_write_pc},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm_nested_calls_in_translation_hooks",
               test_arm_nested_calls_in_translation_hooks},

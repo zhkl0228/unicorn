@@ -717,6 +717,7 @@ uc_err uc_reg_write(uc_engine *uc, int regid, const void *value)
         uc->quit_request = true;
         uc->skip_sync_pc_on_exit = true;
         uc->leave_requested = true; // Unidbg: see helper_uc_tracecode
+        uc->moved_pc = uc->get_pc(uc);
         break_translation_loop(uc);
     }
 
@@ -1124,6 +1125,12 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     }
     uc->nested_level++;
 
+    // Unidbg: the TB a callback started the emulation from leaves when the callback removed translated code, also in
+    // the emulation, or wrote the pc before it, see helper_uc_tracecode. Taken here, as the pc is written below.
+    bool leave = uc->leave_requested;
+    bool moved = uc->skip_sync_pc_on_exit;
+    uint64_t moved_pc = uc->moved_pc;
+
     uint32_t begin_pc32 = READ_DWORD(begin);
     switch (uc->arch) {
     default:
@@ -1254,12 +1261,11 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
         enable_emu_timer(uc, timeout * 1000); // microseconds -> nanoseconds
     }
 
-    // Unidbg: the TB a callback started the emulation from leaves when the callback removed translated code, also in
-    // the emulation, see helper_uc_tracecode
-    bool leave = uc->leave_requested;
     uint64_t removed = uc->tb_removed;
     uc->vm_start(uc);
     uc->leave_requested = leave || uc->tb_removed != removed;
+    uc->skip_sync_pc_on_exit = moved;
+    uc->moved_pc = moved_pc;
 
     uc->nested_level--;
 

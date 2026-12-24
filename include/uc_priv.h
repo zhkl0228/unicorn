@@ -425,7 +425,9 @@ struct uc_struct {
                           // workaround to treat the IT block as a whole block.
     bool init_done;       // Whether the initialization is done.
 
-    sigjmp_buf jmp_bufs[UC_MAX_NESTED_LEVEL]; // To support nested uc_emu_start
+    // To support nested uc_emu_start. Unidbg: and one level more, which uc_invalidate_tb takes in a callback of the
+    // innermost
+    sigjmp_buf jmp_bufs[UC_MAX_NESTED_LEVEL + 1];
     int nested_level;                         // Current nested_level
 
     struct TranslationBlock *last_tb; // The real last tb we executed.
@@ -458,6 +460,7 @@ struct uc_struct {
     // Unidbg: a callback removed translated code, or moved the pc: the TB leaves, see helper_uc_tracecode
     uc_exit_restore_t exit_restore; // at an instruction, which runs from new code
     uc_exit_restore_t exit_moved;   // at the pc a callback wrote
+    uint64_t moved_pc;      // which is this, as the rest of its instruction may write the pc: see uc_exit_moved
     uint64_t tb_removed;    // UC_CTL_TB_REMOVE_CACHE calls
     uint64_t code_serial;   // the last code hook dispatch
     bool leave_requested;   // translated code with memory hooks is to leave at its next instruction

@@ -1574,6 +1574,10 @@ static inline const TCGOpcode *tcg_swap_vecop_list(const TCGOpcode *n)
 
 bool tcg_can_emit_vecop_list(TCGContext *tcg_ctx, const TCGOpcode *, TCGType, unsigned);
 
+/* Unidbg: that HELPER(check_exit_request) checks in an instruction of code translated with memory hooks, for its
+ * in_delay_slot, which is 0 at the start of a TB and the flags of the target in a delay slot */
+#define UC_EXIT_IN_INSN UINT32_MAX
+
 void check_exit_request(TCGContext *tcg_ctx);
 
 void tcg_dump_ops(TCGContext *s, bool have_prefs, const char *headline);

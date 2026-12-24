@@ -72,6 +72,11 @@ static inline tcg_target_ulong cpu_tb_exec(CPUState *cpu, TranslationBlock *itb)
     }
     UC_TRACE_END(UC_TRACE_TB_EXEC, "[uc] exec tb 0x%" PRIx64 ": ", itb->pc);
 
+    if (cpu->uc->skip_sync_pc_on_exit) {
+        // Unidbg: a callback for an access of the last instruction wrote the pc, see HELPER(check_exit_request)
+        cpu->uc->exit_moved(cpu->uc, 0);
+    }
+
     cpu->can_do_io = 1;
     last_tb = (TranslationBlock *)(ret & ~TB_EXIT_MASK);
     tb_exit = ret & TB_EXIT_MASK;

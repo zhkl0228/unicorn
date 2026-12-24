@@ -730,6 +730,94 @@ static void test_arm64_hook_in_foreign_jit_runtime(void)
 }
 #endif
 
+// Unidbg: a pc that the callback of a memory hook writes is taken once the
+// instruction ended: it writes its registers, and makes its other accesses.
+static void test_arm64_mem_hook_write_pc_cb(uc_engine *uc, uc_mem_type type,
+                                            uint64_t address, int size,
+                                            int64_t value, void *user_data)
+{
+    uint64_t pc = code_start + 0x10;
+
+    (*(int *)user_data)++;
+    OK(uc_reg_write(uc, UC_ARM64_REG_PC, &pc));
+}
+
+static void test_arm64_mem_hook_write_pc_run(uint32_t insn, uint32_t next)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    // the instruction ; next ; mov x5, #1 ; mov x5, #1 ; add x6, x6, #1
+    uint32_t code[] = {insn, next, 0xd2800025, 0xd2800025, 0x910004c6};
+    uint64_t data[] = {0x1122334455667788, 0x99aabbccddeeff00};
+    uint64_t x1 = code_start + 0x1000;
+    uint64_t x0, x2, x5, x6;
+    int hits = 0;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                    sizeof(code), UC_CPU_ARM64_A72);
+    OK(uc_mem_write(uc, x1, data, sizeof(data)));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_MEM_READ, test_arm64_mem_hook_write_pc_cb,
+                   &hits, 1, 0));
+
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+
+    OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X1, &x1));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X2, &x2));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X5, &x5));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X6, &x6));
+    TEST_CHECK(hits == 2);
+    TEST_CHECK(x0 == data[0]);
+    TEST_CHECK(x1 == code_start + 0x1010);
+    TEST_CHECK(x2 == data[1]);
+    TEST_CHECK(x5 == 0);
+    TEST_CHECK(x6 == 1);
+
+    OK(uc_close(uc));
+}
+
+static void test_arm64_mem_hook_write_pc(void)
+{
+    // ldp x0, x2, [x1], #16, with mov x5, #1, or a branch to it, after it
+    test_arm64_mem_hook_write_pc_run(0xa8c10820, 0xd2800025);
+    test_arm64_mem_hook_write_pc_run(0xa8c10820, 0x14000001);
+}
+
+// Unidbg: the innermost of the most nested calls may remove translated code
+static void test_arm64_most_nested_calls_cb(uc_engine *uc, uint64_t address,
+                                            uint32_t size, void *user_data)
+{
+    int *level = user_data;
+
+    if (*level == 64) { // On the way out of them
+        return;
+    }
+    OK(uc_ctl_remove_cache(uc, code_start, code_start + 4));
+    if (++*level < 64) {
+        OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+    } else {
+        uc_assert_err(UC_ERR_RESOURCE, uc_emu_start(uc, code_start,
+                                                    code_start + 4, 0, 0));
+    }
+}
+
+static void test_arm64_most_nested_calls(void)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    char code[] = "\x00\x04\x00\x91"; // add x0, x0, #1
+    int level = 0;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, code, sizeof(code) - 1,
+                    UC_CPU_ARM64_A72);
+    OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, test_arm64_most_nested_calls_cb,
+                   &level, 1, 0));
+    OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+    TEST_CHECK(level == 64);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -748,6 +836,8 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_mem_prot_regress", test_arm64_mem_prot_regress},
              {"test_arm64_mem_hook_read_write", test_arm64_mem_hook_read_write},
              {"test_arm64_pc_guarantee", test_arm64_pc_guarantee},
+             {"test_arm64_mem_hook_write_pc", test_arm64_mem_hook_write_pc},
+             {"test_arm64_most_nested_calls", test_arm64_most_nested_calls},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm64_hook_in_foreign_jit_runtime",
               test_arm64_hook_in_foreign_jit_runtime},

@@ -1169,12 +1169,12 @@ static void uc_exit_restore(struct uc_struct *uc, uintptr_t host_pc)
 /*
  * Unidbg: leave the TB at the pc a callback wrote, as HELPER(check_exit_request) does: the state restored to the
  * instruction of host_pc, as the pc written may be that instruction's, else the pc written, out of any IT block, which
- * the state of a TB that started in one would otherwise keep
+ * the state of a TB that started in one would otherwise keep. A host_pc of 0 is for a TB that has ended.
  */
 static void uc_exit_moved(struct uc_struct *uc, uintptr_t host_pc)
 {
     CPUState *cpu = uc->cpu;
-    uint64_t pc = uc->get_pc(uc);
+    uint64_t pc = uc->moved_pc;
 
     if (uc->nested_level == 1) {
         tb_exec_unlock(uc);

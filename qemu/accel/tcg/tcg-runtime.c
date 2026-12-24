@@ -168,6 +168,16 @@ void HELPER(exit_atomic)(CPUArchState *env)
 void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
     uc_engine *uc = p;
 
+    if (in_delay_slot == UC_EXIT_IN_INSN) {
+        if (uc->skip_sync_pc_on_exit && uc->leave_requested && uc->invalid_error == UC_ERR_OK) {
+            // Unidbg: a callback for the access before wrote the pc: the instruction, which may have a register to
+            // write yet and more to access, goes on to its end, and the TB leaves at the next one, see
+            // gen_uc_leave_check
+            return;
+        }
+        in_delay_slot = 0;
+    }
+
     if (cpu_loop_exit_requested(uc->cpu) && !in_delay_slot) {
         // There are stil something we have to before exiting to be compatible with previous behaviors
 
