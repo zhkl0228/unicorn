@@ -1130,6 +1130,8 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     bool leave = uc->leave_requested;
     bool moved = uc->skip_sync_pc_on_exit;
     uint64_t moved_pc = uc->moved_pc;
+    // Unidbg: whether the emulation the callback is in was told to stop, which this one neither takes nor changes
+    bool stop = uc->stop_request;
 
     uint32_t begin_pc32 = READ_DWORD(begin);
     switch (uc->arch) {
@@ -1284,6 +1286,13 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     if (timeout) {
         // wait for the timer to finish
         qemu_thread_join(&uc->timer);
+    }
+
+    if (uc->nested_level > 0) {
+        uc->stop_request = stop;
+        if (stop) {
+            break_translation_loop(uc);
+        }
     }
 
     // We may be in a nested uc_emu_start and thus clear invalid_error
@@ -2268,6 +2277,11 @@ void helper_uc_tracecode(int32_t size, uc_hook_idx index, void *handle,
     // TB, a loop of them on until it leaves them, without the hooks a callback added: unless the emulation stops, the
     // instruction runs again from new code, as does the block for a block hook callback
     if (uc->tb_removed != removed && !uc->stop_request) {
+        // Every hook ran, here or before the rerun this was, but an emulation a callback started ran them for its own
+        // instructions since
+        for (cur = uc->hook[index].head; cur != NULL; cur = cur->next) {
+            ((struct hook *)cur->data)->ran_serial = serial;
+        }
         uc_rerun(uc, address, serial, host_pc);
     }
 }

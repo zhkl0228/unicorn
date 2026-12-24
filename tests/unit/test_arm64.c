@@ -818,6 +818,119 @@ static void test_arm64_most_nested_calls(void)
     OK(uc_close(uc));
 }
 
+// Unidbg: the emulation a callback is in goes on as it was told to, whatever
+// the ones the callback starts were told
+typedef struct {
+    uc_hook hook;
+    int outer;    // the hooks of the outer emulation
+    int inner;    // and of the inner one
+    bool stop;    // stop the outer emulation, before the inner one
+    bool nested;  // the callback is in the inner emulation
+    bool added;   // the callback added a hook
+} test_arm64_nested;
+
+static void test_arm64_nested_stop_cb(uc_engine *uc, uint64_t address,
+                                      uint32_t size, void *user_data)
+{
+    test_arm64_nested *test = user_data;
+    uc_context *context;
+
+    if (test->nested) {
+        test->inner++;
+        OK(uc_emu_stop(uc));
+        return;
+    }
+    if (test->outer++ != 0) {
+        return;
+    }
+    if (test->stop) {
+        OK(uc_emu_stop(uc));
+    }
+    OK(uc_context_alloc(uc, &context));
+    OK(uc_context_save(uc, context));
+    test->nested = true;
+    OK(uc_emu_start(uc, code_start, code_start + 12, 0, 0));
+    test->nested = false;
+    OK(uc_context_restore(uc, context));
+    OK(uc_context_free(context));
+}
+
+static void test_arm64_nested_stop(void)
+{
+    // add x0, x0, #1 ; add x0, x0, #1 ; add x0, x0, #1
+    char code[] = "\x00\x04\x00\x91\x00\x04\x00\x91\x00\x04\x00\x91";
+
+    for (int stop = 0; stop <= 1; stop++) {
+        uc_engine *uc;
+        test_arm64_nested test = {.stop = stop};
+        uint64_t x0 = 0;
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, code, sizeof(code) - 1,
+                        UC_CPU_ARM64_A72);
+        OK(uc_hook_add(uc, &test.hook, UC_HOOK_CODE, test_arm64_nested_stop_cb,
+                       &test, 1, 0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code) - 1, 0, 0));
+        OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+        TEST_CHECK(test.inner == 1);
+        TEST_CHECK(test.outer == (stop ? 1 : 3));
+        TEST_CHECK(x0 == (stop ? 0 : 3));
+        OK(uc_close(uc));
+    }
+}
+
+static void test_arm64_nested_added_cb(uc_engine *uc, uint64_t address,
+                                       uint32_t size, void *user_data)
+{
+    (*(int *)user_data)++;
+}
+
+static void test_arm64_nested_add_hook_cb(uc_engine *uc, uint64_t address,
+                                          uint32_t size, void *user_data)
+{
+    test_arm64_nested *test = user_data;
+    uc_context *context;
+
+    if (test->nested) {
+        return;
+    }
+    test->outer++;
+    OK(uc_context_alloc(uc, &context));
+    OK(uc_context_save(uc, context));
+    test->nested = true;
+    OK(uc_emu_start(uc, code_start, code_start + 12, 0, 0));
+    test->nested = false;
+    OK(uc_context_restore(uc, context));
+    OK(uc_context_free(context));
+    if (!test->added) {
+        test->added = true;
+        OK(uc_hook_add(uc, &test->hook, UC_HOOK_CODE,
+                       test_arm64_nested_added_cb, &test->inner, 1, 0));
+        OK(uc_ctl_remove_cache(uc, code_start, code_start + 12));
+    }
+}
+
+// Unidbg: a callback that starts an emulation, which calls it too, adds a hook
+// and removes the translated code is called once for its instruction, as is the
+// hook, which sees the next one too
+static void test_arm64_nested_add_hook(void)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    // add x0, x0, #1 ; add x0, x0, #1 ; add x0, x0, #1
+    char code[] = "\x00\x04\x00\x91\x00\x04\x00\x91\x00\x04\x00\x91";
+    test_arm64_nested test = {0};
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, code, sizeof(code) - 1,
+                    UC_CPU_ARM64_A72);
+    OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, test_arm64_nested_add_hook_cb,
+                   &test, code_start + 4, code_start + 4));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code) - 1, 0, 0));
+    TEST_CHECK(test.outer == 1);
+    TEST_CHECK(test.inner == 2);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -838,6 +951,8 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_pc_guarantee", test_arm64_pc_guarantee},
              {"test_arm64_mem_hook_write_pc", test_arm64_mem_hook_write_pc},
              {"test_arm64_most_nested_calls", test_arm64_most_nested_calls},
+             {"test_arm64_nested_stop", test_arm64_nested_stop},
+             {"test_arm64_nested_add_hook", test_arm64_nested_add_hook},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm64_hook_in_foreign_jit_runtime",
               test_arm64_hook_in_foreign_jit_runtime},
