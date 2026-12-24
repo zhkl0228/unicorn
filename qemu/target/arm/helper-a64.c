@@ -1101,85 +1101,38 @@ void HELPER(dc_zva)(CPUARMState *env, uint64_t vaddr_in)
     uint64_t blocklen = 4 << cpu->dcz_blocksize;
     uint64_t vaddr = vaddr_in & ~(blocklen - 1);
     /*
-     * Slightly awkwardly, QEMU's TARGET_PAGE_SIZE may be less than
-     * the block size so we might have to do more than one TLB lookup.
-     * We know that in fact for any v8 CPU the page size is at least 4K
-     * and the block size must be 2K or less, but TARGET_PAGE_SIZE is only
-     * 1K as an artefact of legacy v5 subpage support being present in the
-     * same QEMU executable. So in practice the hostaddr[] array has
-     * two entries, given the current setting of TARGET_PAGE_BITS_MIN.
+     * Unidbg: every page of RAM keeps TLB_NOTDIRTY, as cpu_physical_memory_is_clean is always true, so
+     * tlb_vaddr_to_host never gives a page to store to: QEMU's TLB probing only stored 0 at vaddr_in and at the
+     * block, twice, before the stores below, and the write hooks heard of those as stores of their own. Store at
+     * vaddr_in first only where a store may fault, so that the fault is still at vaddr_in.
      */
-    int maxidx = DIV_ROUND_UP(blocklen, TARGET_PAGE_SIZE);
-    void *hostaddr[DIV_ROUND_UP(2 * KiB, 1 << TARGET_PAGE_BITS_MIN)];
-    int try, i;
     unsigned mmu_idx = cpu_mmu_index(env, false);
     TCGMemOpIdx oi = make_memop_idx(MO_UB, mmu_idx);
+    target_ulong paddr;
+    MemoryRegion *mr;
+    bool probed = false;
+    int i;
 
-    assert(maxidx <= ARRAY_SIZE(hostaddr));
-
-    for (try = 0; try < 2; try++) {
-
-        for (i = 0; i < maxidx; i++) {
-            hostaddr[i] = tlb_vaddr_to_host(env,
-                    vaddr + TARGET_PAGE_SIZE * i,
-                    1, mmu_idx);
-            if (!hostaddr[i]) {
-                break;
-            }
-        }
-        if (i == maxidx) {
-            /*
-             * If it's all in the TLB it's fair game for just writing to;
-             * we know we don't need to update dirty status, etc.
-             */
-            for (i = 0; i < maxidx - 1; i++) {
-                memset(hostaddr[i], 0, TARGET_PAGE_SIZE);
-            }
-            memset(hostaddr[i], 0, blocklen - (i * TARGET_PAGE_SIZE));
-            return;
-        }
-        /*
-         * OK, try a store and see if we can populate the tlb. This
-         * might cause an exception if the memory isn't writable,
-         * in which case we will longjmp out of here. We must for
-         * this purpose use the actual register value passed to us
-         * so that we get the fault address right.
-         */
+    if (!tlb_vaddr_to_paddr(env, vaddr_in, MMU_DATA_STORE, mmu_idx, &paddr) ||
+            (mr = uc->memory_mapping(uc, paddr)) == NULL || !(mr->perms & UC_PROT_WRITE)) {
         helper_ret_stb_mmu(env, vaddr_in, 0, oi, GETPC());
         /*
-         * Unicorn: a store to unmapped memory no hook handled stops the run
-         * without a longjmp: the hooks heard of it once, and the run stops
-         * at the instruction.
+         * Unidbg: a store to unmapped memory no hook handled stops the run without a longjmp: the hooks heard of it
+         * once, and the run stops at the instruction, see check_exit_request after gen_helper_dc_zva
          */
         if (uc->invalid_error != UC_ERR_OK) {
             return;
         }
-        /* Now we can populate the other TLB entries, if any */
-        for (i = 0; i < maxidx; i++) {
-            uint64_t va = vaddr + TARGET_PAGE_SIZE * i;
-            if (va != (vaddr_in & TARGET_PAGE_MASK)) {
-                helper_ret_stb_mmu(env, va, 0, oi, GETPC());
-                if (uc->invalid_error != UC_ERR_OK) {
-                    return;
-                }
-            }
-        }
+        probed = true;
     }
 
-    /*
-     * Slow path (probably attempt to do this to an I/O device or
-     * similar, or clearing of a block of code we have translations
-     * cached for). Just do a series of byte writes as the architecture
-     * demands. It's not worth trying to use a cpu_physical_memory_map(),
-     * memset(), unmap() sequence here because:
-     *  + we'd need to account for the blocksize being larger than a page
-     *  + the direct-RAM access case is almost always going to be dealt
-     *    with in the fastpath code above, so there's no speed benefit
-     *  + we would have to deal with the map returning NULL because the
-     *    bounce buffer was in use
-     */
+    /* Zero the block by byte stores, each one a store the write hooks hear of */
     for (i = 0; i < blocklen; i++) {
+        if (probed && vaddr + i == vaddr_in) {
+            continue;
+        }
         helper_ret_stb_mmu(env, vaddr + i, 0, oi, GETPC());
+        /* Unidbg: as the store at vaddr_in */
         if (uc->invalid_error != UC_ERR_OK) {
             return;
         }

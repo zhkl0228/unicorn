@@ -1918,6 +1918,9 @@ static void handle_sys(DisasContext *s, uint32_t insn, bool isread,
         /* Writes clear the aligned block of memory which rt points into. */
         tcg_rt = clean_data_tbi(s, cpu_reg(s, rt));
         gen_helper_dc_zva(tcg_ctx, tcg_ctx->cpu_env, tcg_rt);
+        // Unidbg: a store of it that faulted or a write hook that stopped the emulation stops it here, as one of
+        // tcg_gen_qemu_st does, not at the end of the TB
+        check_exit_request(tcg_ctx);
         may_gen_set_label(s, label);
         return;
     default:
