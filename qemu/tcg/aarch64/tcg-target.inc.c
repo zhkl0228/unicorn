@@ -1620,7 +1620,15 @@ static bool tcg_out_qemu_st_slow_path(TCGContext *s, TCGLabelQemuLdst *lb)
 
     tcg_out_mov(s, TCG_TYPE_PTR, TCG_REG_X0, TCG_AREG0);
     tcg_out_mov(s, TARGET_LONG_BITS == 64, TCG_REG_X1, lb->addrlo_reg);
-    tcg_out_mov(s, size == MO_64, TCG_REG_X2, lb->datalo_reg);
+    /*
+     * Unidbg: the helpers of byte and halfword stores take a uint8_t or a uint16_t, which Apple's ABI has the caller
+     * extend: the bits of the register above the ones stored reached the values the write hooks were given
+     */
+    if (size < MO_32) {
+        tcg_out_uxt(s, size, TCG_REG_X2, lb->datalo_reg);
+    } else {
+        tcg_out_mov(s, size == MO_64, TCG_REG_X2, lb->datalo_reg);
+    }
     tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_X3, oi);
     tcg_out_adr(s, TCG_REG_X4, lb->raddr);
     tcg_out_call(s, qemu_st_helpers[opc & (MO_BSWAP | MO_SIZE)]);

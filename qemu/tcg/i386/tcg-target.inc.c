@@ -1949,8 +1949,22 @@ static bool tcg_out_qemu_st_slow_path(TCGContext *s, TCGLabelQemuLdst *l)
     } else {
         tcg_out_mov(s, TCG_TYPE_PTR, tcg_target_call_iarg_regs[0], TCG_AREG0);
         /* The second argument is already loaded with addrlo.  */
-        tcg_out_mov(s, (s_bits == MO_64 ? TCG_TYPE_I64 : TCG_TYPE_I32),
-                    tcg_target_call_iarg_regs[2], l->datalo_reg);
+        /*
+         * Unidbg: the helpers of byte and halfword stores take a uint8_t or a uint16_t, which clang has the caller
+         * extend: the bits of the register above the ones stored reached the values the write hooks were given
+         */
+        switch (s_bits) {
+        case MO_8:
+            tcg_out_ext8u(s, tcg_target_call_iarg_regs[2], l->datalo_reg);
+            break;
+        case MO_16:
+            tcg_out_ext16u(s, tcg_target_call_iarg_regs[2], l->datalo_reg);
+            break;
+        default:
+            tcg_out_mov(s, (s_bits == MO_64 ? TCG_TYPE_I64 : TCG_TYPE_I32),
+                        tcg_target_call_iarg_regs[2], l->datalo_reg);
+            break;
+        }
         tcg_out_movi(s, TCG_TYPE_I32, tcg_target_call_iarg_regs[3], oi);
 
         if (ARRAY_SIZE(tcg_target_call_iarg_regs) > 4) {
