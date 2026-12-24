@@ -344,6 +344,16 @@ bool cpu_restore_state(CPUState *cpu, uintptr_t host_pc, bool will_exit)
         tb = tcg_tb_lookup(tcg_ctx, host_pc);
         if (tb) {
             cpu_restore_state_from_tb(cpu, tb, host_pc, will_exit);
+#ifdef TARGET_ARM
+            /*
+             * Unidbg: the TB runs on after the hook callbacks the state was restored for, and a running TB keeps the
+             * IT state at 0, see arm_tr_tb_start: the IT state of an access in an IT block would outlive the block,
+             * and the code after it would run as the block's. An exit restores the IT state again.
+             */
+            if (!will_exit) {
+                ((CPUARMState *)cpu->env_ptr)->condexec_bits = 0;
+            }
+#endif
             if (tb_cflags(tb) & CF_NOCACHE) {
                 /* one-shot translation, invalidate it immediately */
                 tb_phys_invalidate(tcg_ctx, tb, -1);
