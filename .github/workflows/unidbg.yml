@@ -1,0 +1,82 @@
+# Builds unicorn as unidbg does, see unidbg-api/src/main/native/unicorn2 there, and runs the unit tests on the hosts it
+# has natives for. Those for macOS are built and tested on a Mac by hand: hosted runners for it are hard to get.
+name: Unit tests
+
+on:
+  push:
+    branches: [ "unidbg-*" ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # x86 is for the tests alone: those of the memory and of uc_ctl run its code
+  CMAKE_ARGS: -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=x86;arm;aarch64 -DBUILD_SHARED_LIBS=OFF
+  TESTS: test_arm test_arm64 test_mem test_ctl
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -S . -B build $CMAKE_ARGS
+          cmake --build build -j "$(nproc)" --target $TESTS
+      - name: Unit tests
+        run: |
+          failed=0
+          for test in $TESTS; do
+            build/$test || failed=1
+          done
+          exit $failed
+
+  windows-build:
+    name: Windows x64, build with MinGW
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          cmake -S . -B build $CMAKE_ARGS -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_EXE_LINKER_FLAGS=-static
+          cmake --build build -j "$(nproc)" --target $TESTS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-tests
+          path: build/test_*.exe
+          retention-days: 7
+
+  windows:
+    name: Windows x64
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-tests
+      - name: Unit tests
+        shell: bash
+        run: |
+          failed=0
+          for test in $TESTS; do
+            ./$test.exe || failed=1
+          done
+          exit $failed
