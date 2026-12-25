@@ -1767,6 +1767,7 @@ uc_err uc_mem_protect(struct uc_struct *uc, uint64_t address, uint64_t size,
     uint64_t pc;
     uint64_t count, len;
     bool remove_exec = false;
+    bool revoked = false;
 
     UC_INIT(uc);
 
@@ -1826,7 +1827,10 @@ uc_err uc_mem_protect(struct uc_struct *uc, uint64_t address, uint64_t size,
             if (((mr->perms & UC_PROT_EXEC) != 0) &&
                 ((perms & UC_PROT_EXEC) == 0)) {
                 remove_exec = true;
+                // Unidbg: only the translation looks at the permission, not a run of what it has translated already
+                uc->uc_invalidate_tb(uc, addr, len);
             }
+            revoked |= (mr->perms & ~perms) != 0;
             mr->perms = perms;
             uc->readonly_mem(mr, (perms & UC_PROT_WRITE) == 0);
 
@@ -1842,6 +1846,12 @@ uc_err uc_mem_protect(struct uc_struct *uc, uint64_t address, uint64_t size,
 
         count += len;
         addr += len;
+    }
+
+    // Unidbg: the translated code reads what the TLB has without another look at the permissions, and only a change of
+    // the write permission flushes it above
+    if (revoked) {
+        uc->tcg_flush_tlb(uc);
     }
 
     // if EXEC permission is removed, then quit TB and continue at the same

@@ -975,6 +975,36 @@ static void test_arm64_top_byte_ignored(void)
     OK(uc_close(uc));
 }
 
+// What has run before a permission is taken away does not run on with it
+static void test_arm64_mem_protect_revoked(void)
+{
+    // ldr x2, [x1]
+    const uint32_t code = 0xf9400022;
+    const uint64_t data = 0x10000;
+    const uint32_t before[] = {UC_PROT_READ, UC_PROT_READ | UC_PROT_WRITE};
+    const uint32_t after[] = {UC_PROT_NONE, UC_PROT_WRITE};
+    for (int i = 0; i < 2; i++) {
+        uc_engine *uc;
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)&code,
+                        sizeof(code), UC_CPU_ARM64_A72);
+        OK(uc_mem_map(uc, data, 0x1000, before[i]));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &data));
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        OK(uc_mem_protect(uc, data, 0x1000, after[i]));
+        uc_assert_err(
+            UC_ERR_READ_PROT,
+            uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        OK(uc_mem_protect(uc, data, 0x1000, before[i]));
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+
+        OK(uc_mem_protect(uc, code_start, code_len, UC_PROT_READ));
+        uc_assert_err(
+            UC_ERR_FETCH_PROT,
+            uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -998,6 +1028,7 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_nested_stop", test_arm64_nested_stop},
              {"test_arm64_nested_add_hook", test_arm64_nested_add_hook},
              {"test_arm64_top_byte_ignored", test_arm64_top_byte_ignored},
+             {"test_arm64_mem_protect_revoked", test_arm64_mem_protect_revoked},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm64_hook_in_foreign_jit_runtime",
               test_arm64_hook_in_foreign_jit_runtime},
