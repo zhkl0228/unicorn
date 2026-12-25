@@ -11149,6 +11149,11 @@ bool get_phys_addr(CPUARMState *env, target_ulong address,
                  * the pseudocode set of addrdesc.paddress.
                  */
                 address = extract64(address, 0, 52);
+            } else if (is_a64(env) && !extract64(address, 55, 1) &&
+                       (aa64_va_parameter_tbi(env->cp15.tcr_el[r_el].raw_tcr, mmu_idx) & 1)) {
+                // Unidbg: no EL3 has set SCR_EL3.RW when A64 code starts at EL1, so that is not the branch above.
+                // Without its check of the size: an address beyond that is one of unmapped memory for the hooks
+                address = extract64(address, 0, 56);
             }
         }
         *phys_ptr = address;

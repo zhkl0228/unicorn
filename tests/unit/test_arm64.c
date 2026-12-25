@@ -931,6 +931,50 @@ static void test_arm64_nested_add_hook(void)
     OK(uc_close(uc));
 }
 
+static void test_arm64_top_byte_ignored_cb(uc_engine *uc, uc_mem_type type,
+                                           uint64_t address, int size,
+                                           int64_t value, void *user_data)
+{
+    *(uint64_t *)user_data = address;
+}
+
+// TCR_EL1.TBI0: an address that a register has a tag in the top byte of
+static void test_arm64_top_byte_ignored(void)
+{
+    // str x0, [x1]; ldr x2, [x1]; br x3; nop; mov x4, #1
+    const uint32_t code[] = {0xf9000020, 0xf9400022, 0xd61f0060, 0xd503201f,
+                             0xd2800024};
+    const uint64_t data = 0x120000000;
+    uc_engine *uc;
+    uc_hook hook;
+    uint64_t value = 7, pointer = 0x0200000000000010 | data, loaded = 0,
+             target = 0x5a00000000000000 | (code_start + 16), moved = 0,
+             address = 0;
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                    sizeof(code), UC_CPU_ARM64_A72);
+    OK(uc_mem_map(uc, data, 0x1000, UC_PROT_READ | UC_PROT_WRITE));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_MEM_WRITE, test_arm64_top_byte_ignored_cb,
+                   &address, 1, 0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &value));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &pointer));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X3, &target));
+    uc_assert_err(UC_ERR_WRITE_UNMAPPED,
+                  uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+
+    uc_arm64_cp_reg tcr = {2, 0, 3, 0, 2, 1ULL << 37}; // TCR_EL1.TBI0
+    OK(uc_reg_write(uc, UC_ARM64_REG_CP_REG, &tcr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X2, &loaded));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X4, &moved));
+    TEST_CHECK(loaded == 7);
+    TEST_CHECK(moved == 1);
+    TEST_CHECK(address == data + 0x10);
+    value = 0;
+    OK(uc_mem_read(uc, data + 0x10, &value, sizeof(value)));
+    TEST_CHECK(value == 7);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -953,6 +997,7 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_most_nested_calls", test_arm64_most_nested_calls},
              {"test_arm64_nested_stop", test_arm64_nested_stop},
              {"test_arm64_nested_add_hook", test_arm64_nested_add_hook},
+             {"test_arm64_top_byte_ignored", test_arm64_top_byte_ignored},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm64_hook_in_foreign_jit_runtime",
               test_arm64_hook_in_foreign_jit_runtime},
