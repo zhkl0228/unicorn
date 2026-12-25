@@ -1157,6 +1157,33 @@ static void test_arm_mem_hook_write_pc(void)
     test_arm_mem_hook_write_pc_run(0xe8b18001, 2); // ldm r1!, {r0, pc}
 }
 
+// The hints of code that waits for another CPU
+static void test_arm_hints(void)
+{
+    // yield; wfe; sev; wfe; mov r0, #1
+    const char arm[] = "\x01\xf0\x20\xe3\x02\xf0\x20\xe3\x04\xf0\x20\xe3\x02"
+                       "\xf0\x20\xe3\x01\x00\xa0\xe3";
+    // yield; wfe; sev; wfe; movs r0, #1
+    const char thumb[] = "\x10\xbf\x20\xbf\x40\xbf\x20\xbf\x01\x20";
+    uc_engine *uc;
+    int r_r0 = 0;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, arm, sizeof(arm) - 1,
+                    UC_CPU_ARM_CORTEX_A15);
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(arm) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R0, &r_r0));
+    TEST_CHECK(r_r0 == 1);
+    OK(uc_close(uc));
+
+    r_r0 = 0;
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_THUMB, thumb, sizeof(thumb) - 1,
+                    UC_CPU_ARM_CORTEX_A15);
+    OK(uc_emu_start(uc, code_start | 1, code_start + sizeof(thumb) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R0, &r_r0));
+    TEST_CHECK(r_r0 == 1);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1189,6 +1216,7 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_v7_lpae", test_arm_v7_lpae},
              {"test_arm_svc_hvc_syndrome", test_arm_svc_hvc_syndrome},
              {"test_arm_mem_hook_write_pc", test_arm_mem_hook_write_pc},
+             {"test_arm_hints", test_arm_hints},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm_nested_calls_in_translation_hooks",
               test_arm_nested_calls_in_translation_hooks},

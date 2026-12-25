@@ -577,7 +577,6 @@ static bool arm_stop_interrupt(struct uc_struct *uc, int intno)
     default:
         return false;
     case EXCP_UDEF:
-    case EXCP_YIELD:
         return true;
     case EXCP_INVSTATE:
         uc->invalid_error = UC_ERR_EXCEPTION;
