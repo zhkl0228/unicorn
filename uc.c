@@ -1222,6 +1222,8 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     }
     uc->skip_sync_pc_on_exit = false;
     uc->stop_request = false;
+    uc->interrupt_request = false;
+    uc->interrupted = false;
     // Unidbg: a rerun of helper_uc_tracecode the emulation ended before
     uc->rerun = false;
     uc->rerun_block = false;
@@ -1305,11 +1307,23 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
 UNICORN_EXPORT
 uc_err uc_emu_stop(uc_engine *uc)
 {
-    UC_INIT(uc);
+    // Unidbg: no UC_INIT: the thread of a timeout calls this too, and the JIT state is that of the thread that emulates
     uc->stop_request = true;
-    uc_err err = break_translation_loop(uc);
-    restore_jit_state(uc);
-    return err;
+    return break_translation_loop(uc);
+}
+
+UNICORN_EXPORT
+uc_err uc_emu_interrupt(uc_engine *uc)
+{
+    // Taken by HELPER(check_exit_request) at the start of a TB: nothing else is shared with the thread that emulates
+    uc->interrupt_request = true;
+    return UC_ERR_OK;
+}
+
+UNICORN_EXPORT
+bool uc_emu_interrupted(uc_engine *uc)
+{
+    return uc->interrupted;
 }
 
 // return target index where a memory region at the address exists, or could be

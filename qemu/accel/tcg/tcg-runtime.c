@@ -167,7 +167,13 @@ void HELPER(exit_atomic)(CPUArchState *env)
 
 void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
     uc_engine *uc = p;
+    bool interrupted = false;
 
+    if (in_delay_slot == UC_EXIT_AT_START) {
+        // Unidbg: not before the instruction of a rerun, whose hooks have run, see helper_uc_tracecode
+        interrupted = uc->interrupt_request && !uc->rerun && !cpu_loop_exit_requested(uc->cpu);
+        in_delay_slot = 0;
+    }
     if (in_delay_slot == UC_EXIT_IN_INSN) {
         if (uc->skip_sync_pc_on_exit && uc->leave_requested && uc->invalid_error == UC_ERR_OK) {
             // Unidbg: a callback for the access before wrote the pc: the instruction, which may have a register to
@@ -178,7 +184,16 @@ void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
         in_delay_slot = 0;
     }
 
-    if (cpu_loop_exit_requested(uc->cpu) && !in_delay_slot) {
+    if (interrupted) {
+        uc->interrupt_request = false;
+        uc->cpu->exception_index = EXCP_UC_INTERRUPT;
+#ifdef TARGET_ARM
+        // As the return from an exception does: other code may run before this goes on
+        ARM_CPU(uc->cpu)->env.exclusive_addr = -1;
+#endif
+    }
+
+    if ((cpu_loop_exit_requested(uc->cpu) && !in_delay_slot) || interrupted) {
         // There are stil something we have to before exiting to be compatible with previous behaviors
 
         // from cpu_tb_exec

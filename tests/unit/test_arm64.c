@@ -1005,6 +1005,174 @@ static void test_arm64_mem_protect_revoked(void)
     }
 }
 
+typedef struct {
+    uint64_t at;      // where the hook interrupts
+    int interrupts;   // how often it still does
+    int calls;
+    uint64_t last_pc;
+} InterruptState;
+
+static void test_arm64_interrupt_cb(uc_engine *uc, uint64_t address,
+                                    uint32_t size, void *user_data)
+{
+    InterruptState *state = user_data;
+    state->calls++;
+    state->last_pc = address;
+    if (address == state->at && state->interrupts > 0) {
+        state->interrupts--;
+        OK(uc_emu_interrupt(uc));
+    }
+}
+
+// An interrupted loop goes on where it left, each instruction hooked once
+static void test_arm64_interrupt(void)
+{
+    // loop: add x0, x0, #1; nop; subs x1, x1, #1; b.ne loop; nop
+    const uint32_t code[] = {0x91000400, 0xd503201f, 0xf1000421, 0x54ffffa1,
+                             0xd503201f};
+    const uint64_t end = code_start + sizeof(code);
+    for (int at = 0; at < 4; at++) {
+        uc_engine *uc;
+        uc_hook hook;
+        uint64_t x0 = 0, x1 = 10, pc = code_start;
+        InterruptState state = {code_start + at * 4, 4, 0, 0};
+        int left = 0;
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                        sizeof(code), UC_CPU_ARM64_A72);
+        OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, test_arm64_interrupt_cb, &state,
+                       1, 0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+        while (true) {
+            OK(uc_emu_start(uc, pc, end, 0, 0));
+            OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+            if (!uc_emu_interrupted(uc)) {
+                break;
+            }
+            left++;
+            // At the block after the loop's, which is the loop again
+            TEST_CHECK(pc == code_start);
+            TEST_CHECK(state.last_pc == code_start + 12);
+        }
+        TEST_CHECK(pc == end);
+        TEST_CHECK(left == 4);
+        TEST_CHECK(state.calls == 41);
+        OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+        TEST_CHECK(x0 == 10);
+        OK(uc_close(uc));
+    }
+}
+
+static void test_arm64_interrupt_stop_cb(uc_engine *uc, uint64_t address,
+                                         uint32_t size, void *user_data)
+{
+    OK(uc_emu_interrupt(uc));
+    OK(uc_emu_stop(uc));
+}
+
+// A stop goes before an interrupt, which does not wait for the next emulation
+static void test_arm64_interrupt_and_stop(void)
+{
+    // b .
+    const uint32_t code = 0x14000000;
+    uc_engine *uc;
+    uc_hook hook;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)&code,
+                    sizeof(code), UC_CPU_ARM64_A72);
+    OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, test_arm64_interrupt_stop_cb, NULL,
+                   1, 0));
+    OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+    TEST_CHECK(!uc_emu_interrupted(uc));
+    OK(uc_hook_del(uc, hook));
+    OK(uc_emu_interrupt(uc));
+    OK(uc_emu_start(uc, code_start, code_start + 4, 1000, 0));
+    TEST_CHECK(!uc_emu_interrupted(uc));
+    OK(uc_close(uc));
+}
+
+static void test_arm64_interrupt_nested_cb(uc_engine *uc, uint64_t address,
+                                           uint32_t size, void *user_data)
+{
+    int *left = user_data;
+    uc_context *context;
+    if (address != code_start) {
+        return;
+    }
+    // The nested emulation of the instruction at + 8, a loop the hook at + 8 interrupts, goes on once
+    OK(uc_context_alloc(uc, &context));
+    OK(uc_context_save(uc, context));
+    OK(uc_emu_start(uc, code_start + 8, code_start + 16, 0, 0));
+    *left += uc_emu_interrupted(uc);
+    OK(uc_context_restore(uc, context));
+    OK(uc_context_free(context));
+}
+
+static void test_arm64_interrupt_now_cb(uc_engine *uc, uint64_t address,
+                                        uint32_t size, void *user_data)
+{
+    OK(uc_emu_interrupt(uc));
+}
+
+// The emulation a nested one was interrupted in ends as it would
+static void test_arm64_interrupt_nested(void)
+{
+    // nop; b +12; b .; nop; nop
+    const uint32_t code[] = {0xd503201f, 0x14000003, 0x14000000, 0xd503201f,
+                             0xd503201f};
+    uc_engine *uc;
+    uc_hook outer, inner;
+    int left = 0;
+    uint64_t pc;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                    sizeof(code), UC_CPU_ARM64_A72);
+    OK(uc_hook_add(uc, &outer, UC_HOOK_CODE, test_arm64_interrupt_nested_cb,
+                   &left, code_start, code_start));
+    OK(uc_hook_add(uc, &inner, UC_HOOK_CODE, test_arm64_interrupt_now_cb, NULL,
+                   code_start + 8, code_start + 8));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    TEST_CHECK(left == 1);
+    TEST_CHECK(!uc_emu_interrupted(uc));
+    OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+    TEST_CHECK(pc == code_start + sizeof(code));
+    OK(uc_close(uc));
+}
+
+// Between the two halves of an exclusive update other code may have run
+static void test_arm64_interrupt_exclusive(void)
+{
+    // ldxr x2, [x1]; b +4; stxr w3, x2, [x1]
+    const uint32_t code[] = {0xc85f7c22, 0x14000001, 0xc8037c22};
+    const uint64_t end = code_start + sizeof(code);
+    const uint64_t data = 0x10000;
+    for (int interrupts = 0; interrupts < 2; interrupts++) {
+        uc_engine *uc;
+        uc_hook hook;
+        uint64_t pc, x3 = 7;
+        InterruptState state = {code_start + 4, interrupts, 0, 0};
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                        sizeof(code), UC_CPU_ARM64_A72);
+        OK(uc_mem_map(uc, data, 0x1000, UC_PROT_READ | UC_PROT_WRITE));
+        OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, test_arm64_interrupt_cb, &state,
+                       1, 0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &data));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X3, &x3));
+        OK(uc_emu_start(uc, code_start, end, 0, 0));
+        TEST_CHECK(uc_emu_interrupted(uc) == (interrupts == 1));
+        if (interrupts == 1) {
+            OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+            TEST_CHECK(pc == code_start + 8);
+            OK(uc_emu_start(uc, pc, end, 0, 0));
+        }
+        OK(uc_reg_read(uc, UC_ARM64_REG_X3, &x3));
+        TEST_CHECK(x3 == interrupts); // the status of stxr: 0 when it stored
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1029,6 +1197,10 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_nested_add_hook", test_arm64_nested_add_hook},
              {"test_arm64_top_byte_ignored", test_arm64_top_byte_ignored},
              {"test_arm64_mem_protect_revoked", test_arm64_mem_protect_revoked},
+             {"test_arm64_interrupt", test_arm64_interrupt},
+             {"test_arm64_interrupt_and_stop", test_arm64_interrupt_and_stop},
+             {"test_arm64_interrupt_nested", test_arm64_interrupt_nested},
+             {"test_arm64_interrupt_exclusive", test_arm64_interrupt_exclusive},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm64_hook_in_foreign_jit_runtime",
               test_arm64_hook_in_foreign_jit_runtime},

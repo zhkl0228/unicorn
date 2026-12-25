@@ -85,6 +85,7 @@ static int tcg_cpu_exec(struct uc_struct *uc)
 {
     int r;
     bool finish = false;
+    bool interrupted = false;
 
     while (!uc->exit_request) {
         CPUState *cpu = uc->cpu;
@@ -119,6 +120,13 @@ static int tcg_cpu_exec(struct uc_struct *uc)
                 break;
             }
 
+            // Unidbg: see uc_emu_interrupt
+            if (r == EXCP_UC_INTERRUPT) {
+                interrupted = true;
+                finish = true;
+                break;
+            }
+
             // printf(">>> stop with r = %x, HLT=%x\n", r, EXCP_HLT);
             if (r == EXCP_DEBUG) {
                 cpu_handle_guest_debug(cpu);
@@ -138,6 +146,7 @@ static int tcg_cpu_exec(struct uc_struct *uc)
     uc->cpu->exit_request = 0;
     uc->cpu->icount_decr_ptr->u16.high = 0;
     uc->cpu->tcg_exit_req = 0;
+    uc->interrupted = interrupted;
 
     return finish;
 }

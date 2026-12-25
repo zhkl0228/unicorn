@@ -33,7 +33,7 @@ static inline void gen_io_end(TCGContext *tcg_ctx)
 static inline void gen_tb_start(TCGContext *tcg_ctx, TranslationBlock *tb)
 {
     TCGv_ptr puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
-    TCGv_i32 tmp = tcg_const_i32(tcg_ctx, 0);
+    TCGv_i32 tmp = tcg_const_i32(tcg_ctx, UC_EXIT_AT_START);
     // Unicorn:
     //    We CANT'T use brcondi_i32 here or we will fail liveness analysis
     //    because it marks the end of BB

@@ -468,6 +468,9 @@ struct uc_struct {
     bool rerun_block;       // and its block hook dispatch, before that, runs none
     uint64_t rerun_pc;
     uint64_t rerun_serial;  // 0 when no code hook ran
+    // Unidbg: see uc_emu_interrupt
+    volatile bool interrupt_request; // for the next TB, which another thread may set
+    bool interrupted;                // whether the last emulation left for it
 };
 
 // Metadata stub for the variable-size cpu context used with uc_context_*()

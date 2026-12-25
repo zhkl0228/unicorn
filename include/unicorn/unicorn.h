@@ -1060,6 +1060,33 @@ UNICORN_EXPORT
 uc_err uc_emu_stop(uc_engine *uc);
 
 /*
+ Unidbg: have the emulation leave for other code to run, and go on later at the pc
+ it left at. This is the function to call from another thread, while uc_emu_start()
+ runs: it asks once, and is to ask again if the emulation still runs, as the request
+ is lost to an emulation that starts meanwhile.
+ The emulation leaves at the next block, before any hook of its first instruction, so
+ that none is called twice when it goes on. An exclusive load has lost its reservation
+ then. uc_emu_start() returns UC_ERR_OK, and uc_emu_interrupted() tells it from the end
+ of the emulation. uc_emu_stop() or an error goes before.
+
+ @uc: handle returned by uc_open()
+
+ @return UC_ERR_OK
+*/
+UNICORN_EXPORT
+uc_err uc_emu_interrupt(uc_engine *uc);
+
+/*
+ Unidbg: tell whether the last uc_emu_start() returned for uc_emu_interrupt().
+
+ @uc: handle returned by uc_open()
+
+ @return true if the emulation has to go on at the pc
+*/
+UNICORN_EXPORT
+bool uc_emu_interrupted(uc_engine *uc);
+
+/*
  Register callback for a hook event.
  The callback will be run when the hook event is hit.
 
