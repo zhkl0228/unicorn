@@ -212,9 +212,40 @@ static inline gboolean uc_exit_invalidate_iter(gpointer key, gpointer val, gpoin
     return false;
 }
 
+/* Unidbg: what was translated while this was no exit runs through it, as the TB alone knows where to stop */
+static gboolean uc_exit_uncover_iter(gpointer key, gpointer val, gpointer data)
+{
+    uint64_t exit = *((uint64_t *)key);
+    uc_engine *uc = (uc_engine *)data;
+
+    if (exit != 0) {
+        uc->uc_invalidate_tb(uc, exit, 1);
+    }
+    return false;
+}
+
+/* Unidbg: whether the emulation is one in a callback of another, and does not stop where that does */
+static bool has_other_exit(struct uc_struct *uc)
+{
+    int level = uc->nested_level;
+
+    return level > 1 && uc->exits[level - 1] != uc->exits[level - 2];
+}
+
 void resume_all_vcpus(struct uc_struct* uc)
 {
     CPUState *cpu = uc->cpu;
+
+    if (uc->use_exits) {
+        g_tree_foreach(uc->ctl_exits, uc_exit_uncover_iter, (void *)uc);
+    } else if (uc->nested_level == 1) {
+        uc_exit_uncover_iter(&uc->exits[0], NULL, uc);
+    } else if (has_other_exit(uc)) {
+        // What the emulation translated whose callback started this one stops at its exit
+        uc_exit_invalidate_iter(&uc->exits[uc->nested_level - 2], NULL, uc);
+        uc_exit_uncover_iter(&uc->exits[uc->nested_level - 1], NULL, uc);
+    }
+
     cpu->halted = 0;
     cpu->exit_request = 0;
     cpu->exception_index = -1;
@@ -234,6 +265,9 @@ void resume_all_vcpus(struct uc_struct* uc)
         g_tree_foreach(uc->ctl_exits, uc_exit_invalidate_iter, (void*)uc);
     } else {
         uc_exit_invalidate_iter((gpointer)&uc->exits[uc->nested_level - 1], NULL, (gpointer)uc);
+        if (has_other_exit(uc)) {
+            uc_exit_uncover_iter(&uc->exits[uc->nested_level - 2], NULL, uc);
+        }
     }
 
     cpu->created = false;

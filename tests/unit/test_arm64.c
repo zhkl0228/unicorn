@@ -1173,6 +1173,51 @@ static void test_arm64_interrupt_exclusive(void)
     }
 }
 
+static void test_arm64_until_translated_cb(uc_engine *uc, uint64_t address,
+                                           uint32_t size, void *user_data)
+{
+    int *calls = user_data;
+    if (++*calls == 1) {
+        OK(uc_emu_start(uc, address, address + 16, 0, 0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_PC, &address));
+    }
+}
+
+// The address to stop at is one of code that ran through it before
+static void test_arm64_until_translated(void)
+{
+    // add x0, x0, #1, four times
+    const uint32_t code[] = {0x91000400, 0x91000400, 0x91000400, 0x91000400};
+    uc_engine *uc;
+    uc_hook hook;
+    uint64_t x0, pc;
+    int calls = 0;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                    sizeof(code), UC_CPU_ARM64_A72);
+    for (int count = 4; count > 0; count--) {
+        x0 = 0;
+        OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+        OK(uc_emu_start(uc, code_start, code_start + count * 4, 0, 0));
+        OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+        OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+        TEST_CHECK(x0 == count);
+        TEST_CHECK(pc == code_start + count * 4);
+    }
+
+    // An emulation in a callback runs through it
+    OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, test_arm64_until_translated_cb,
+                   &calls, code_start, code_start));
+    x0 = 0;
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_emu_start(uc, code_start, code_start + 8, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+    TEST_CHECK(x0 == 4 + 2);
+    TEST_CHECK(pc == code_start + 8);
+    OK(uc_close(uc));
+}
+
 static void test_arm64_svc_cb(uc_engine *uc, uint32_t intno, void *data)
 {
     if (++*(int *)data == 2) { // another one begins in a nested emulation
@@ -1409,6 +1454,7 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_interrupt_and_stop", test_arm64_interrupt_and_stop},
              {"test_arm64_interrupt_nested", test_arm64_interrupt_nested},
              {"test_arm64_interrupt_exclusive", test_arm64_interrupt_exclusive},
+             {"test_arm64_until_translated", test_arm64_until_translated},
              {"test_arm64_svc_exclusive", test_arm64_svc_exclusive},
              {"test_arm64_ic_ivau_aliased", test_arm64_ic_ivau_aliased},
              {"test_arm64_fcmla_by_element", test_arm64_fcmla_by_element},
