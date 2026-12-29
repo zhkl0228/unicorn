@@ -1220,6 +1220,38 @@ static void test_arm_it_block_fault(void)
     }
 }
 
+static void test_arm_svc_exclusive_cb(uc_engine *uc, uint32_t intno, void *data)
+{
+    ++*(int *)data;
+}
+
+// The return of the kernel ends an exclusive access
+static void test_arm_svc_exclusive(void)
+{
+    for (int svc = 0; svc < 2; svc++) {
+        // ldrex r2, [r1]; svc #0 or nop; strex r3, r2, [r1]
+        const uint32_t code[] = {0xe1912f9f, svc ? 0xef000000 : 0xe320f000,
+                                 0xe1813f92};
+        uc_engine *uc;
+        uc_hook hook;
+        uint32_t r1 = 0x10000, r3 = 7;
+        int calls = 0;
+
+        uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, (const char *)code,
+                        sizeof(code), UC_CPU_ARM_CORTEX_A15);
+        OK(uc_mem_map(uc, r1, 0x1000, UC_PROT_READ | UC_PROT_WRITE));
+        OK(uc_hook_add(uc, &hook, UC_HOOK_INTR, test_arm_svc_exclusive_cb,
+                       &calls, 1, 0));
+        OK(uc_reg_write(uc, UC_ARM_REG_R1, &r1));
+        OK(uc_reg_write(uc, UC_ARM_REG_R3, &r3));
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        OK(uc_reg_read(uc, UC_ARM_REG_R3, &r3));
+        TEST_CHECK(calls == svc);
+        TEST_CHECK(r3 == svc); // the status of strex: 0 when it stored
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1260,4 +1292,5 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
               test_arm_nested_calls_in_translation_hooks_in_foreign_runtime},
 #endif
              {"test_arm_it_block_fault", test_arm_it_block_fault},
+             {"test_arm_svc_exclusive", test_arm_svc_exclusive},
              {NULL, NULL}};

@@ -484,6 +484,10 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
         CPUPPCState *env = &(POWERPC_CPU(uc->cpu)->env);
         env->nip += 4;
 #endif
+#if defined(TARGET_ARM) || defined(TARGET_AARCH64)
+        // Unidbg: known here only, as a callback may emulate other code
+        const bool svc = cpu->exception_index == EXCP_SWI;
+#endif
         // Unicorn: call registered interrupt callbacks
         catched = false;
         HOOK_FOREACH_VAR_DECLARE;
@@ -504,6 +508,13 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
             *ret = EXCP_HLT;
             return true;
         }
+
+#if defined(TARGET_ARM) || defined(TARGET_AARCH64)
+        // Unidbg: the kernel returns from the call with ERET, which ends an exclusive access
+        if (svc) {
+            ARM_CPU(cpu)->env.exclusive_addr = -1;
+        }
+#endif
 
         cpu->exception_index = -1;
     }

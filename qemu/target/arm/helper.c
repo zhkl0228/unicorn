@@ -15,6 +15,7 @@
 #include "qemu/bitops.h"
 #include "qemu/crc32c.h"
 #include "exec/exec-all.h"
+#include "accel/tcg/translate-all.h"
 #include "sysemu/cpus.h"
 #include "sysemu/tcg.h"
 #include "qemu/range.h"
@@ -3972,6 +3973,36 @@ static CPAccessResult aa64_cacheop_poc_access(CPUARMState *env,
     return CP_ACCESS_OK;
 }
 
+/*
+ * Unidbg: there is no instruction cache here, but the translated code is like one. A store drops what was translated from
+ * the memory that it goes to, but not from another mapping of the same memory of the host: that one has blocks of its own.
+ * A guest that writes code to one mapping and runs it in the other tells of it with this instruction.
+ */
+static void ic_ivau_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                          uint64_t value)
+{
+    struct uc_struct *uc = env->uc;
+    CPUState *cs = env_cpu(env);
+    /* CTR_EL0.IminLine, bits [3:0], is the log2 of the words of a line */
+    hwaddr line = 4ULL << extract32(env_archcpu(env)->ctr, 0, 4);
+    MemTxAttrs attrs = {0};
+    hwaddr phys = cpu_get_phys_page_attrs_debug(cs, value & TARGET_PAGE_MASK, &attrs);
+    hwaddr offset, length = line;
+    ram_addr_t start;
+    MemoryRegion *mr;
+
+    if (phys == -1) {
+        return;
+    }
+    phys += value & ~TARGET_PAGE_MASK & ~(line - 1);
+    mr = address_space_translate(arm_addressspace(cs, attrs), phys, &offset, &length, false, attrs);
+    if (!memory_region_is_ram(mr)) {
+        return;
+    }
+    start = memory_region_get_ram_addr(mr) + offset;
+    tb_invalidate_phys_range(uc, start, start + line);
+}
+
 static CPAccessResult aa64_cacheop_pou_access(CPUARMState *env,
                                               const ARMCPRegInfo *ri,
                                               bool isread)
@@ -4386,7 +4417,7 @@ static const ARMCPRegInfo v8_cp_reginfo[] = {
     { .name = "CURRENTEL", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 0, .opc2 = 2, .crn = 4, .crm = 2,
       .access = PL1_R, .type = ARM_CP_CURRENTEL },
-    /* Cache ops: all NOPs since we don't emulate caches */
+    /* Cache ops: NOPs since we don't emulate caches, but for IC IVAU */
     { .name = "IC_IALLUIS", .state = ARM_CP_STATE_AA64,
       .opc0 = 1, .opc1 = 0, .crn = 7, .crm = 1, .opc2 = 0,
       .access = PL1_W, .type = ARM_CP_NOP,
@@ -4397,8 +4428,8 @@ static const ARMCPRegInfo v8_cp_reginfo[] = {
       .accessfn = aa64_cacheop_pou_access },
     { .name = "IC_IVAU", .state = ARM_CP_STATE_AA64,
       .opc0 = 1, .opc1 = 3, .crn = 7, .crm = 5, .opc2 = 1,
-      .access = PL0_W, .type = ARM_CP_NOP,
-      .accessfn = aa64_cacheop_pou_access },
+      .access = PL0_W, .type = ARM_CP_NO_RAW | ARM_CP_SUPPRESS_TB_END,
+      .accessfn = aa64_cacheop_pou_access, .writefn = ic_ivau_write },
     { .name = "DC_IVAC", .state = ARM_CP_STATE_AA64,
       .opc0 = 1, .opc1 = 0, .crn = 7, .crm = 6, .opc2 = 1,
       .access = PL1_W, .accessfn = aa64_cacheop_poc_access,

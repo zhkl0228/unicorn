@@ -1173,6 +1173,88 @@ static void test_arm64_interrupt_exclusive(void)
     }
 }
 
+static void test_arm64_svc_cb(uc_engine *uc, uint32_t intno, void *data)
+{
+    if (++*(int *)data == 2) { // another one begins in a nested emulation
+        uint64_t pc;
+        OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+        OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_PC, &pc));
+    }
+}
+
+// The return of the kernel ends an exclusive access
+static void test_arm64_svc_exclusive(void)
+{
+    for (int svc = 0; svc < 3; svc++) {
+        // ldxr x2, [x1]; svc #0 or nop, twice; stxr w3, x2, [x1]
+        const uint32_t code[] = {0xc85f7c22, svc > 0 ? 0xd4000001 : 0xd503201f,
+                                 svc > 1 ? 0xd4000001 : 0xd503201f, 0xc8037c22};
+        const uint64_t data = 0x10000;
+        uc_engine *uc;
+        uc_hook hook;
+        uint64_t x3 = 7;
+        int calls = 0;
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                        sizeof(code), UC_CPU_ARM64_A72);
+        OK(uc_mem_map(uc, data, 0x1000, UC_PROT_READ | UC_PROT_WRITE));
+        OK(uc_hook_add(uc, &hook, UC_HOOK_INTR, test_arm64_svc_cb, &calls, 1,
+                       0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &data));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X3, &x3));
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        OK(uc_reg_read(uc, UC_ARM64_REG_X3, &x3));
+        TEST_CHECK(calls == svc);
+        TEST_CHECK(x3 == (svc > 0)); // the status of stxr: 0 when it stored
+        OK(uc_close(uc));
+    }
+}
+
+// The memory of the host mapped twice, to write code and to run it: IC IVAU
+// alone tells the mapping that runs it of what the other one has written
+static void test_arm64_ic_ivau_aliased(void)
+{
+    // blr x4; mov x5, x0; str w2, [x1]; ic ivau, x6; dsb ish; isb; blr x4
+    const uint32_t code[] = {0xd63f0080, 0xaa0003e5, 0xb9000022, 0xd50b7526,
+                             0xd5033b9f, 0xd5033fdf, 0xd63f0080};
+    const uint64_t writable = 0x100000, executable = 0x200000;
+    // movz x0, #1; ret, in a line that is not the first of its page
+    static uint32_t memory[0x2000 / 4] __attribute__((aligned(0x1000)));
+    const uint64_t offset = 0x1040;
+
+    for (int tagged = 0; tagged < 2; tagged++) {
+        uc_engine *uc;
+        uint64_t x0, x5, x1 = writable + offset, x4 = executable + offset;
+        uint64_t x2 = 0xd2800040; // movz x0, #2
+        uint64_t x6 = x4 + 0x3c;  // any address in the line
+
+        memory[offset / 4] = 0xd2800020;
+        memory[offset / 4 + 1] = 0xd65f03c0;
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                        sizeof(code), UC_CPU_ARM64_A72);
+        OK(uc_mem_map_ptr(uc, writable, sizeof(memory),
+                          UC_PROT_READ | UC_PROT_WRITE, memory));
+        OK(uc_mem_map_ptr(uc, executable, sizeof(memory),
+                          UC_PROT_READ | UC_PROT_EXEC, memory));
+        if (tagged) {
+            uc_arm64_cp_reg tcr = {2, 0, 3, 0, 2, 1ULL << 37}; // TCR_EL1.TBI0
+            OK(uc_reg_write(uc, UC_ARM64_REG_CP_REG, &tcr));
+            x6 |= 0xb4ULL << 56;
+        }
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X2, &x2));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X4, &x4));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X6, &x6));
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        OK(uc_reg_read(uc, UC_ARM64_REG_X5, &x5));
+        OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+        TEST_CHECK(x5 == 1);
+        TEST_CHECK(x0 == 2);
+        OK(uc_close(uc));
+    }
+}
+
 // The form of 64 bits leaves the upper halves of the registers alone, and so
 // raises no exception for what is in them
 static void test_arm64_fcmla_by_element(void)
@@ -1327,6 +1409,8 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_interrupt_and_stop", test_arm64_interrupt_and_stop},
              {"test_arm64_interrupt_nested", test_arm64_interrupt_nested},
              {"test_arm64_interrupt_exclusive", test_arm64_interrupt_exclusive},
+             {"test_arm64_svc_exclusive", test_arm64_svc_exclusive},
+             {"test_arm64_ic_ivau_aliased", test_arm64_ic_ivau_aliased},
              {"test_arm64_fcmla_by_element", test_arm64_fcmla_by_element},
              {"test_arm64_fused_multiply_add", test_arm64_fused_multiply_add},
 #if defined(__APPLE__) && defined(__aarch64__)
