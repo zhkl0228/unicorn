@@ -1173,6 +1173,34 @@ static void test_arm64_interrupt_exclusive(void)
     }
 }
 
+// The form of 64 bits leaves the upper halves of the registers alone, and so
+// raises no exception for what is in them
+static void test_arm64_fcmla_by_element(void)
+{
+    // msr fpsr, xzr; fcmla v0.4h, v1.4h, v2.h[0], #0; mrs x0, fpsr
+    const uint32_t code[] = {0xd51b443f, 0x2f421020, 0xd53b4420};
+    const uint64_t cpacr_el1 = 3 << 20;
+    const uint64_t v0[] = {0x3c003c003c003c00, 0x3c003c003c003c00};
+    const uint64_t v1[] = {0x4000400040004000, 0x7c017c017c017c01}; // NaNs
+    const uint64_t v2[] = {0x4200, 0};
+    uint64_t result[2], x0 = 0xff;
+    uc_engine *uc;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                    sizeof(code), UC_CPU_ARM64_MAX);
+    OK(uc_reg_write(uc, UC_ARM64_REG_CPACR_EL1, &cpacr_el1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V0, v0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V1, v1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V2, v2));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_V0, result));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+    // 1 + 2 * 3 and 1 + 2 * 0
+    TEST_CHECK(result[0] == 0x3c0047003c004700 && result[1] == 0);
+    TEST_CHECK(x0 == 0);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1201,6 +1229,7 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_interrupt_and_stop", test_arm64_interrupt_and_stop},
              {"test_arm64_interrupt_nested", test_arm64_interrupt_nested},
              {"test_arm64_interrupt_exclusive", test_arm64_interrupt_exclusive},
+             {"test_arm64_fcmla_by_element", test_arm64_fcmla_by_element},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm64_hook_in_foreign_jit_runtime",
               test_arm64_hook_in_foreign_jit_runtime},
