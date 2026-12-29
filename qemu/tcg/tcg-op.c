@@ -2812,10 +2812,33 @@ static inline MemOp tcg_canonicalize_memop(MemOp op, bool is64, bool st)
     return op;
 }
 
+// Unidbg: whether the helper of an access looks at the exit request, see UC_OI_CHECK_EXIT. With memory hooks the check
+// depends on more, see UC_EXIT_IN_INSN, and in a delay slot on what the code has computed.
+static bool helper_checks_exit(TCGContext *tcg_ctx)
+{
+    return !tcg_uc_has_hookmem(tcg_ctx) && tcg_ctx->delay_slot_flag == NULL;
+}
+
+static TCGMemOpIdx make_checked_memop_idx(TCGContext *tcg_ctx, MemOp memop, TCGArg idx)
+{
+    TCGMemOpIdx oi = make_memop_idx(memop, idx);
+    if (tcg_ctx->uc->no_exit_request) {
+        return oi | UC_OI_CHECK_FAULT;
+    }
+    return helper_checks_exit(tcg_ctx) ? oi | UC_OI_CHECK_EXIT : oi;
+}
+
+static void check_exit_after_access(TCGContext *tcg_ctx)
+{
+    if (!helper_checks_exit(tcg_ctx)) {
+        check_exit_request(tcg_ctx);
+    }
+}
+
 static void gen_ldst_i32(TCGContext *tcg_ctx, TCGOpcode opc, TCGv_i32 val, TCGv addr,
                          MemOp memop, TCGArg idx)
 {
-    TCGMemOpIdx oi = make_memop_idx(memop, idx);
+    TCGMemOpIdx oi = make_checked_memop_idx(tcg_ctx, memop, idx);
 #if TARGET_LONG_BITS == 32
     tcg_gen_op3i_i32(tcg_ctx, opc, val, addr, oi);
 #else
@@ -2830,7 +2853,7 @@ static void gen_ldst_i32(TCGContext *tcg_ctx, TCGOpcode opc, TCGv_i32 val, TCGv 
 static void gen_ldst_i64(TCGContext *tcg_ctx, TCGOpcode opc, TCGv_i64 val, TCGv addr,
                          MemOp memop, TCGArg idx)
 {
-    TCGMemOpIdx oi = make_memop_idx(memop, idx);
+    TCGMemOpIdx oi = make_checked_memop_idx(tcg_ctx, memop, idx);
 #if TARGET_LONG_BITS == 32
 #if TCG_TARGET_REG_BITS == 32
         tcg_gen_op4i_i32(tcg_ctx, opc, TCGV_LOW(tcg_ctx, val), TCGV_HIGH(tcg_ctx, val), addr, oi);
@@ -2917,7 +2940,7 @@ void tcg_gen_qemu_ld_i32(TCGContext *tcg_ctx, TCGv_i32 val, TCGv addr, TCGArg id
         }
     }
 
-    check_exit_request(tcg_ctx);
+    check_exit_after_access(tcg_ctx);
 }
 
 void tcg_gen_qemu_st_i32(TCGContext *tcg_ctx, TCGv_i32 val, TCGv addr, TCGArg idx, MemOp memop)
@@ -2952,7 +2975,7 @@ void tcg_gen_qemu_st_i32(TCGContext *tcg_ctx, TCGv_i32 val, TCGv addr, TCGArg id
         tcg_temp_free_i32(tcg_ctx, swap);
     }
 
-    check_exit_request(tcg_ctx);
+    check_exit_after_access(tcg_ctx);
 }
 
 void tcg_gen_qemu_ld_i64(TCGContext *tcg_ctx, TCGv_i64 val, TCGv addr, TCGArg idx, MemOp memop)
@@ -2967,7 +2990,7 @@ void tcg_gen_qemu_ld_i64(TCGContext *tcg_ctx, TCGv_i64 val, TCGv addr, TCGArg id
         } else {
             tcg_gen_movi_i32(tcg_ctx, TCGV_HIGH(tcg_ctx, val), 0);
         }
-        check_exit_request(tcg_ctx);
+        check_exit_after_access(tcg_ctx);
         return;
     }
 #endif
@@ -3009,7 +3032,7 @@ void tcg_gen_qemu_ld_i64(TCGContext *tcg_ctx, TCGv_i64 val, TCGv addr, TCGArg id
             g_assert_not_reached();
         }
     }
-    check_exit_request(tcg_ctx);
+    check_exit_after_access(tcg_ctx);
 }
 
 void tcg_gen_qemu_st_i64(TCGContext *tcg_ctx, TCGv_i64 val, TCGv addr, TCGArg idx, MemOp memop)
@@ -3019,7 +3042,7 @@ void tcg_gen_qemu_st_i64(TCGContext *tcg_ctx, TCGv_i64 val, TCGv addr, TCGArg id
 #if TCG_TARGET_REG_BITS == 32
     if ((memop & MO_SIZE) < MO_64) {
         tcg_gen_qemu_st_i32(tcg_ctx, TCGV_LOW(tcg_ctx, val), addr, idx, memop);
-        check_exit_request(tcg_ctx);
+        check_exit_after_access(tcg_ctx);
         return;
     }
 #endif
@@ -3055,7 +3078,7 @@ void tcg_gen_qemu_st_i64(TCGContext *tcg_ctx, TCGv_i64 val, TCGv addr, TCGArg id
     if (swap) {
         tcg_temp_free_i64(tcg_ctx, swap);
     }
-    check_exit_request(tcg_ctx);
+    check_exit_after_access(tcg_ctx);
 }
 
 static void tcg_gen_ext_i32(TCGContext *tcg_ctx, TCGv_i32 ret, TCGv_i32 val, MemOp opc)

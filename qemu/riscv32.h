@@ -776,6 +776,7 @@
 #define cpu_reloading_memory_map cpu_reloading_memory_map_riscv32
 #define cpu_loop_exit cpu_loop_exit_riscv32
 #define cpu_loop_exit_restore cpu_loop_exit_restore_riscv32
+#define uc_leave_tb uc_leave_tb_riscv32
 #define cpu_loop_exit_atomic cpu_loop_exit_atomic_riscv32
 #define tlb_init tlb_init_riscv32
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_riscv32

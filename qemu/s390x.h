@@ -776,6 +776,7 @@
 #define cpu_reloading_memory_map cpu_reloading_memory_map_s390x
 #define cpu_loop_exit cpu_loop_exit_s390x
 #define cpu_loop_exit_restore cpu_loop_exit_restore_s390x
+#define uc_leave_tb uc_leave_tb_s390x
 #define cpu_loop_exit_atomic cpu_loop_exit_atomic_s390x
 #define tlb_init tlb_init_s390x
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_s390x

@@ -776,6 +776,7 @@ cpu_loop_exit_noexc \
 cpu_reloading_memory_map \
 cpu_loop_exit \
 cpu_loop_exit_restore \
+uc_leave_tb \
 cpu_loop_exit_atomic \
 tlb_init \
 tlb_flush_by_mmuidx \

@@ -776,6 +776,7 @@
 #define cpu_reloading_memory_map cpu_reloading_memory_map_tricore
 #define cpu_loop_exit cpu_loop_exit_tricore
 #define cpu_loop_exit_restore cpu_loop_exit_restore_tricore
+#define uc_leave_tb uc_leave_tb_tricore
 #define cpu_loop_exit_atomic cpu_loop_exit_atomic_tricore
 #define tlb_init tlb_init_tricore
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_tricore

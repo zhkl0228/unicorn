@@ -11240,6 +11240,8 @@ static void arm_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     dc->uc = uc;
     dc->isar = &cpu->isar;
     dc->condjmp = 0;
+    // Unidbg: a TB of Thumb code may have ended in an IT block
+    uc->no_exit_request = false;
 
     dc->aarch64 = 0;
     /* If we are coming from secure EL0 in a system with a 32-bit EL3, then

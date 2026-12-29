@@ -1279,6 +1279,14 @@ static inline TCGMemOpIdx make_memop_idx(MemOp op, unsigned idx)
     return (op << 4) | idx;
 }
 
+/* Unidbg: in a TCGMemOpIdx: the helper of the access leaves the TB when the
+ * access has asked for that, by a fault or by a callback of the user. Code that
+ * finds the address in the TLB cannot do either and has nothing to check. */
+#define UC_OI_CHECK_EXIT (1u << 15)
+/* and this only leaves for a fault */
+#define UC_OI_CHECK_FAULT (1u << 14)
+#define UC_OI_CHECK (UC_OI_CHECK_EXIT | UC_OI_CHECK_FAULT)
+
 /**
  * get_memop
  * @oi: combined op/idx parameter
@@ -1287,7 +1295,7 @@ static inline TCGMemOpIdx make_memop_idx(MemOp op, unsigned idx)
  */
 static inline MemOp get_memop(TCGMemOpIdx oi)
 {
-    return oi >> 4;
+    return (oi & ~UC_OI_CHECK) >> 4;
 }
 
 /**
@@ -1581,6 +1589,9 @@ bool tcg_can_emit_vecop_list(TCGContext *tcg_ctx, const TCGOpcode *, TCGType, un
 #define UC_EXIT_AT_START (UINT32_MAX - 1)
 
 void check_exit_request(TCGContext *tcg_ctx);
+
+/* Unidbg: what HELPER(check_exit_request) does when the run is to end */
+void uc_leave_tb(struct uc_struct *uc, uintptr_t retaddr);
 
 void tcg_dump_ops(TCGContext *s, bool have_prefs, const char *headline);
 

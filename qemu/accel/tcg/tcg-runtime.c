@@ -165,6 +165,25 @@ void HELPER(exit_atomic)(CPUArchState *env)
     cpu_loop_exit_atomic(env_cpu(env), GETPC());
 }
 
+void uc_leave_tb(struct uc_struct *uc, uintptr_t retaddr)
+{
+    // There are stil something we have to before exiting to be compatible with previous behaviors
+
+    // from cpu_tb_exec
+    if (uc->nested_level == 1) {
+        // Only unlock (allow writing to JIT area) if we are the outmost uc_emu_start
+        tb_exec_unlock(uc);
+    }
+    uc->cpu->tcg_exit_req = 0;
+
+    if (uc->skip_sync_pc_on_exit) {
+        // Unidbg: see uc_exit_moved
+        uc->exit_moved(uc, retaddr);
+    } else {
+        cpu_loop_exit_restore(uc->cpu, retaddr);
+    }
+}
+
 void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
     uc_engine *uc = p;
     bool interrupted = false;
@@ -194,20 +213,6 @@ void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
     }
 
     if ((cpu_loop_exit_requested(uc->cpu) && !in_delay_slot) || interrupted) {
-        // There are stil something we have to before exiting to be compatible with previous behaviors
-
-        // from cpu_tb_exec
-        if (uc->nested_level == 1) {
-            // Only unlock (allow writing to JIT area) if we are the outmost uc_emu_start
-            tb_exec_unlock(uc);
-        }
-        uc->cpu->tcg_exit_req = 0;
-
-        if (uc->skip_sync_pc_on_exit) {
-            // Unidbg: see uc_exit_moved
-            uc->exit_moved(uc, GETPC());
-        } else {
-            cpu_loop_exit_restore(uc->cpu, GETPC());
-        }
+        uc_leave_tb(uc, GETPC());
     }
 }

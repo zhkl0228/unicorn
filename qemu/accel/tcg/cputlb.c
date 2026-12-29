@@ -1890,10 +1890,21 @@ static uint64_t full_ldub_mmu(CPUArchState *env, target_ulong addr,
     return load_helper(env, addr, oi, retaddr, MO_UB, false, full_ldub_mmu);
 }
 
+/* Unidbg: for UC_OI_CHECK. An access of several parts looks once, at its end. */
+static inline void check_exit_after_access(CPUArchState *env, TCGMemOpIdx oi, uintptr_t retaddr)
+{
+    if (unlikely(cpu_loop_exit_requested(env_cpu(env))) &&
+            ((oi & UC_OI_CHECK_EXIT) || ((oi & UC_OI_CHECK_FAULT) && env->uc->invalid_error != UC_ERR_OK))) {
+        uc_leave_tb(env->uc, retaddr);
+    }
+}
+
 tcg_target_ulong helper_ret_ldub_mmu(CPUArchState *env, target_ulong addr,
                                      TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    return full_ldub_mmu(env, addr, oi, retaddr);
+    uint64_t val = full_ldub_mmu(env, addr, oi & ~UC_OI_CHECK, retaddr);
+    check_exit_after_access(env, oi, retaddr);
+    return val;
 }
 
 static uint64_t full_le_lduw_mmu(CPUArchState *env, target_ulong addr,
@@ -1906,7 +1917,9 @@ static uint64_t full_le_lduw_mmu(CPUArchState *env, target_ulong addr,
 tcg_target_ulong helper_le_lduw_mmu(CPUArchState *env, target_ulong addr,
                                     TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    return full_le_lduw_mmu(env, addr, oi, retaddr);
+    uint64_t val = full_le_lduw_mmu(env, addr, oi & ~UC_OI_CHECK, retaddr);
+    check_exit_after_access(env, oi, retaddr);
+    return val;
 }
 
 static uint64_t full_be_lduw_mmu(CPUArchState *env, target_ulong addr,
@@ -1919,7 +1932,9 @@ static uint64_t full_be_lduw_mmu(CPUArchState *env, target_ulong addr,
 tcg_target_ulong helper_be_lduw_mmu(CPUArchState *env, target_ulong addr,
                                     TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    return full_be_lduw_mmu(env, addr, oi, retaddr);
+    uint64_t val = full_be_lduw_mmu(env, addr, oi & ~UC_OI_CHECK, retaddr);
+    check_exit_after_access(env, oi, retaddr);
+    return val;
 }
 
 static uint64_t full_le_ldul_mmu(CPUArchState *env, target_ulong addr,
@@ -1932,7 +1947,9 @@ static uint64_t full_le_ldul_mmu(CPUArchState *env, target_ulong addr,
 tcg_target_ulong helper_le_ldul_mmu(CPUArchState *env, target_ulong addr,
                                     TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    return full_le_ldul_mmu(env, addr, oi, retaddr);
+    uint64_t val = full_le_ldul_mmu(env, addr, oi & ~UC_OI_CHECK, retaddr);
+    check_exit_after_access(env, oi, retaddr);
+    return val;
 }
 
 static uint64_t full_be_ldul_mmu(CPUArchState *env, target_ulong addr,
@@ -1945,21 +1962,27 @@ static uint64_t full_be_ldul_mmu(CPUArchState *env, target_ulong addr,
 tcg_target_ulong helper_be_ldul_mmu(CPUArchState *env, target_ulong addr,
                                     TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    return full_be_ldul_mmu(env, addr, oi, retaddr);
+    uint64_t val = full_be_ldul_mmu(env, addr, oi & ~UC_OI_CHECK, retaddr);
+    check_exit_after_access(env, oi, retaddr);
+    return val;
 }
 
 uint64_t helper_le_ldq_mmu(CPUArchState *env, target_ulong addr,
                            TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    return load_helper(env, addr, oi, retaddr, MO_LEQ, false,
-                       helper_le_ldq_mmu);
+    uint64_t val = load_helper(env, addr, oi & ~UC_OI_CHECK, retaddr, MO_LEQ, false,
+                               helper_le_ldq_mmu);
+    check_exit_after_access(env, oi, retaddr);
+    return val;
 }
 
 uint64_t helper_be_ldq_mmu(CPUArchState *env, target_ulong addr,
                            TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    return load_helper(env, addr, oi, retaddr, MO_BEQ, false,
-                       helper_be_ldq_mmu);
+    uint64_t val = load_helper(env, addr, oi & ~UC_OI_CHECK, retaddr, MO_BEQ, false,
+                               helper_be_ldq_mmu);
+    check_exit_after_access(env, oi, retaddr);
+    return val;
 }
 
 /*
@@ -2481,12 +2504,21 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
     store_memop(haddr, val, op);
 }
 
+/* Unidbg: as the load helpers do. Where a store takes a shorter way than this,
+ * it can neither fail nor call back. */
+static inline void store_and_check(CPUArchState *env, target_ulong addr, uint64_t val,
+                                   TCGMemOpIdx oi, uintptr_t retaddr, MemOp op)
+{
+    store_helper(env, addr, val, oi & ~UC_OI_CHECK, retaddr, op);
+    check_exit_after_access(env, oi, retaddr);
+}
+
 #if defined(TARGET_AARCH64) && UINTPTR_MAX == UINT64_MAX
 static QEMU_NOINLINE void store_byte_slow(CPUArchState *env, target_ulong addr,
                                            uint8_t val, TCGMemOpIdx oi,
                                            uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_UB);
+    store_and_check(env, addr, val, oi, retaddr, MO_UB);
 }
 
 void helper_ret_stb_mmu(CPUArchState *env, target_ulong addr, uint8_t val,
@@ -2523,7 +2555,7 @@ void helper_ret_stb_mmu(CPUArchState *env, target_ulong addr, uint8_t val,
 void helper_ret_stb_mmu(CPUArchState *env, target_ulong addr, uint8_t val,
                         TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_UB);
+    store_and_check(env, addr, val, oi, retaddr, MO_UB);
 }
 
 #endif
@@ -2531,13 +2563,13 @@ void helper_ret_stb_mmu(CPUArchState *env, target_ulong addr, uint8_t val,
 void helper_le_stw_mmu(CPUArchState *env, target_ulong addr, uint16_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_LEUW);
+    store_and_check(env, addr, val, oi, retaddr, MO_LEUW);
 }
 
 void helper_be_stw_mmu(CPUArchState *env, target_ulong addr, uint16_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_BEUW);
+    store_and_check(env, addr, val, oi, retaddr, MO_BEUW);
 }
 
 #if (defined(TARGET_ARM) && !defined(TARGET_AARCH64)) && UINTPTR_MAX == UINT64_MAX
@@ -2545,7 +2577,7 @@ static QEMU_NOINLINE void store_stl_slow(CPUArchState *env, target_ulong addr,
                                       uint32_t val, TCGMemOpIdx oi,
                                       uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_LEUL);
+    store_and_check(env, addr, val, oi, retaddr, MO_LEUL);
 }
 
 void helper_le_stl_mmu(CPUArchState *env, target_ulong addr, uint32_t val,
@@ -2578,14 +2610,14 @@ void helper_le_stl_mmu(CPUArchState *env, target_ulong addr, uint32_t val,
 void helper_le_stl_mmu(CPUArchState *env, target_ulong addr, uint32_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_LEUL);
+    store_and_check(env, addr, val, oi, retaddr, MO_LEUL);
 }
 #endif
 
 void helper_be_stl_mmu(CPUArchState *env, target_ulong addr, uint32_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_BEUL);
+    store_and_check(env, addr, val, oi, retaddr, MO_BEUL);
 }
 
 #if (defined(TARGET_AARCH64)) && UINTPTR_MAX == UINT64_MAX
@@ -2593,7 +2625,7 @@ static QEMU_NOINLINE void store_stq_slow(CPUArchState *env, target_ulong addr,
                                       uint64_t val, TCGMemOpIdx oi,
                                       uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_LEQ);
+    store_and_check(env, addr, val, oi, retaddr, MO_LEQ);
 }
 
 void helper_le_stq_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
@@ -2626,14 +2658,14 @@ void helper_le_stq_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
 void helper_le_stq_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_LEQ);
+    store_and_check(env, addr, val, oi, retaddr, MO_LEQ);
 }
 #endif
 
 void helper_be_stq_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr)
 {
-    store_helper(env, addr, val, oi, retaddr, MO_BEQ);
+    store_and_check(env, addr, val, oi, retaddr, MO_BEQ);
 }
 
 /*
@@ -2647,7 +2679,8 @@ cpu_store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
     TCGMemOpIdx oi;
 
     oi = make_memop_idx(op, mmu_idx);
-    store_helper(env, addr, val, oi, retaddr, op);
+    /* Unidbg: a store that fails ends the instruction, as a load does */
+    store_and_check(env, addr, val, retaddr ? oi | UC_OI_CHECK_FAULT : oi, retaddr, op);
 }
 
 void cpu_stb_mmuidx_ra(CPUArchState *env, target_ulong addr, uint32_t val,

@@ -1237,6 +1237,68 @@ static void test_arm64_fused_multiply_add(void)
     OK(uc_close(uc));
 }
 
+static bool test_arm64_stop_in_access_unmapped(uc_engine *uc, uc_mem_type type, uint64_t address, int size,
+                                               int64_t value, void *user_data)
+{
+    uint64_t content = 0x1234;
+
+    OK(uc_mem_map(uc, address & ~0xfffULL, 0x1000, UC_PROT_READ | UC_PROT_WRITE));
+    OK(uc_mem_write(uc, address, &content, sizeof(content)));
+    OK(uc_emu_stop(uc));
+    return true;
+}
+
+static void test_arm64_stop_in_access_mmio(uc_engine *uc, uint64_t offset, unsigned size, uint64_t value,
+                                           void *user_data)
+{
+    ++*(int *)user_data;
+    OK(uc_emu_stop(uc));
+}
+
+/* A callback for an access stops the run at the instruction, and not at the end of its block. */
+static void test_arm64_stop_in_access(void)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    uint64_t x0 = 0x40008, x1 = 0, x2 = 0x80000000, pc;
+    int writes = 0;
+    /*
+     * add x1, x1, #1
+     * ldr x0, [x0]
+     * add x1, x1, #1
+     * str w1, [x2]
+     * add x1, x1, #1
+     */
+    char code[] = "\x21\x04\x00\x91\x00\x00\x40\xf9\x21\x04\x00\x91\x41\x00\x00\xb9\x21\x04\x00\x91";
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, code, sizeof(code) - 1, UC_CPU_ARM64_A72);
+    OK(uc_mmio_map(uc, x2, 0x1000, NULL, NULL, test_arm64_stop_in_access_mmio, &writes));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_MEM_READ_UNMAPPED, test_arm64_stop_in_access_unmapped, NULL, 1, 0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X2, &x2));
+
+    /* The load has not been done yet, so it can run again */
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X1, &x1));
+    TEST_CHECK(pc == code_start + 4);
+    TEST_CHECK(x0 == 0x40008);
+    TEST_CHECK(x1 == 1);
+
+    OK(uc_emu_start(uc, pc, code_start + sizeof(code) - 1, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X1, &x1));
+    TEST_CHECK(pc == code_start + 12);
+    TEST_CHECK(x0 == 0x1234);
+    TEST_CHECK(x1 == 2);
+    TEST_CHECK(writes == 1);
+
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1271,4 +1333,5 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_hook_in_foreign_jit_runtime",
               test_arm64_hook_in_foreign_jit_runtime},
 #endif
+             {"test_arm64_stop_in_access", test_arm64_stop_in_access},
              {NULL, NULL}};

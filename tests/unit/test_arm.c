@@ -1184,6 +1184,42 @@ static void test_arm_hints(void)
     OK(uc_close(uc));
 }
 
+/* A store that fails in an IT block ends the run there, as a load does. */
+static void test_arm_it_block_fault(void)
+{
+    uc_engine *uc;
+    uint32_t r0 = 0x40000, r1 = 0, r3 = 0x20000, pc;
+    /*
+     * cmp r0, r0
+     * itt eq
+     * streq r1, [r0]
+     * addeq r1, #1
+     * str r1, [r3]
+     * adds r1, #1
+     */
+    char code[] = "\x80\x42\x04\xbf\x01\x60\x01\x31\x19\x60\x01\x31";
+    char load = 0x68;
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_THUMB, code, sizeof(code) - 1, UC_CPU_ARM_CORTEX_A15);
+        OK(uc_mem_map(uc, r3, 0x1000, UC_PROT_READ | UC_PROT_WRITE));
+        if (i == 1) {
+            OK(uc_mem_write(uc, code_start + 5, &load, 1)); /* ldreq r1, [r0] */
+        }
+        OK(uc_reg_write(uc, UC_ARM_REG_R0, &r0));
+        OK(uc_reg_write(uc, UC_ARM_REG_R1, &r1));
+        OK(uc_reg_write(uc, UC_ARM_REG_R3, &r3));
+        uc_assert_err(i == 0 ? UC_ERR_WRITE_UNMAPPED : UC_ERR_READ_UNMAPPED,
+                      uc_emu_start(uc, code_start | 1, code_start + sizeof(code) - 1, 0, 0));
+        OK(uc_reg_read(uc, UC_ARM_REG_PC, &pc));
+        OK(uc_reg_read(uc, UC_ARM_REG_R1, &r1));
+        TEST_CHECK(pc == code_start + 4);
+        TEST_CHECK(r1 == 0);
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1223,4 +1259,5 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_nested_calls_in_translation_hooks_in_foreign_runtime",
               test_arm_nested_calls_in_translation_hooks_in_foreign_runtime},
 #endif
+             {"test_arm_it_block_fault", test_arm_it_block_fault},
              {NULL, NULL}};

@@ -776,6 +776,7 @@
 #define cpu_reloading_memory_map cpu_reloading_memory_map_x86_64
 #define cpu_loop_exit cpu_loop_exit_x86_64
 #define cpu_loop_exit_restore cpu_loop_exit_restore_x86_64
+#define uc_leave_tb uc_leave_tb_x86_64
 #define cpu_loop_exit_atomic cpu_loop_exit_atomic_x86_64
 #define tlb_init tlb_init_x86_64
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_x86_64

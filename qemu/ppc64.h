@@ -776,6 +776,7 @@
 #define cpu_reloading_memory_map cpu_reloading_memory_map_ppc64
 #define cpu_loop_exit cpu_loop_exit_ppc64
 #define cpu_loop_exit_restore cpu_loop_exit_restore_ppc64
+#define uc_leave_tb uc_leave_tb_ppc64
 #define cpu_loop_exit_atomic cpu_loop_exit_atomic_ppc64
 #define tlb_init tlb_init_ppc64
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_ppc64

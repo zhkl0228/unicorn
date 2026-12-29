@@ -776,6 +776,7 @@
 #define cpu_reloading_memory_map cpu_reloading_memory_map_m68k
 #define cpu_loop_exit cpu_loop_exit_m68k
 #define cpu_loop_exit_restore cpu_loop_exit_restore_m68k
+#define uc_leave_tb uc_leave_tb_m68k
 #define cpu_loop_exit_atomic cpu_loop_exit_atomic_m68k
 #define tlb_init tlb_init_m68k
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_m68k
