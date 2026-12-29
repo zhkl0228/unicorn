@@ -1201,6 +1201,42 @@ static void test_arm64_fcmla_by_element(void)
     OK(uc_close(uc));
 }
 
+// The sum is rounded once, also when the host has a part in it, which it does
+// after the first inexact result
+static void test_arm64_fused_multiply_add(void)
+{
+    // msr fpsr, x1; fmla v0.2s, v1.2s, v2.2s; fmla v3.2d, v4.2d, v5.d[0]
+    const uint32_t code[] = {0xd51b4421, 0x0e22cc20, 0x4fc51083};
+    const uint64_t cpacr_el1 = 3 << 20;
+    const uint64_t inexact = 0x10;
+    const uint64_t v0[] = {0xc02000003fc00000, 0};
+    const uint64_t v1[] = {0x97e4afb13f800000, 0};
+    const uint64_t v2[] = {0x6392831a3f800000, 0};
+    const uint64_t v3[] = {0x2c9ac46f312038d8, 0x005a36f6a90f7313};
+    const uint64_t v4[] = {0x41f0000000000000, 0x41dfffffffc00000};
+    const uint64_t v5[] = {0x75f2e2cac3065db3, 0};
+    uint64_t result[2];
+    uc_engine *uc;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                    sizeof(code), UC_CPU_ARM64_MAX);
+    OK(uc_reg_write(uc, UC_ARM64_REG_CPACR_EL1, &cpacr_el1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &inexact));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V0, v0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V1, v1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V2, v2));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V3, v3));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V4, v4));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V5, v5));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_V0, result));
+    TEST_CHECK(result[0] == 0xc02082e140200000 && result[1] == 0);
+    OK(uc_reg_read(uc, UC_ARM64_REG_V3, result));
+    TEST_CHECK(result[0] == 0x77f2e2cac3065db3 &&
+               result[1] == 0x77e2e2cac2e0981d);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1230,6 +1266,7 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_interrupt_nested", test_arm64_interrupt_nested},
              {"test_arm64_interrupt_exclusive", test_arm64_interrupt_exclusive},
              {"test_arm64_fcmla_by_element", test_arm64_fcmla_by_element},
+             {"test_arm64_fused_multiply_add", test_arm64_fused_multiply_add},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm64_hook_in_foreign_jit_runtime",
               test_arm64_hook_in_foreign_jit_runtime},

@@ -8183,4 +8183,8 @@ void softfloat_init(void)
     if (ur.s != 0x0020000000000001ULL) {
         force_soft_fma = true;
     }
+#ifdef __MINGW32__
+    /* Those of mingw-w64 pass this, but do not round correctly */
+    force_soft_fma = true;
+#endif
 }
