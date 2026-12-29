@@ -113,6 +113,11 @@ typedef MemoryRegion *(*uc_args_uc_ram_size_ptr_t)(struct uc_struct *,
                                                    hwaddr begin, size_t size,
                                                    uint32_t perms, void *ptr);
 
+// Unidbg: maps a part of the memory of a region that goes away in the same transaction
+typedef MemoryRegion *(*uc_args_uc_region_part_t)(struct uc_struct *, MemoryRegion *mr, hwaddr begin, size_t size);
+
+typedef void (*uc_mem_transaction_t)(struct uc_struct *);
+
 typedef void (*uc_mem_unmap_t)(struct uc_struct *, MemoryRegion *mr);
 
 typedef MemoryRegion *(*uc_memory_mapping_t)(struct uc_struct *, hwaddr addr);
@@ -311,7 +316,10 @@ struct uc_struct {
     uc_memory_mapping_t memory_mapping;
     uc_memory_filter_t memory_filter_subregions;
     uc_flatview_copy_t flatview_copy;
+    uc_args_uc_region_part_t memory_map_part;
     uc_mem_unmap_t memory_unmap;
+    uc_mem_transaction_t memory_transaction_begin;
+    uc_mem_transaction_t memory_transaction_commit;
     uc_mem_unmap_t memory_moveout;
     uc_mem_unmap_t memory_movein;
     uc_readonly_mem_t readonly_mem;
@@ -366,6 +374,10 @@ struct uc_struct {
     QTAILQ_HEAD(, AddressSpace) address_spaces;
     GHashTable *flat_views;
     bool memory_region_update_pending;
+    // Unidbg: the view of the memory is built once, at the end of the outermost transaction, and the regions which that
+    // has removed live until then, as the old view has them
+    int memory_region_transaction_depth;
+    MemoryRegion *dropped_regions; // linked by their container
 
     uc_set_tlb_t set_tlb;
 

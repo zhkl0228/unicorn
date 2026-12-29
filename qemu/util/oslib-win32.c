@@ -100,6 +100,16 @@ void qemu_anon_ram_free(struct uc_struct *uc, void *ptr, size_t size)
     }
 }
 
+void qemu_anon_ram_discard(struct uc_struct *uc, void *ptr, size_t size)
+{
+    uintptr_t mask = (uintptr_t)uc->qemu_real_host_page_size - 1;
+    uintptr_t start = ((uintptr_t)ptr + mask) & ~mask, end = ((uintptr_t)ptr + size) & ~mask;
+
+    if (start < end) {
+        VirtualFree((void *)start, end - start, MEM_DECOMMIT);
+    }
+}
+
 int getpagesize(void)
 {
     SYSTEM_INFO system_info;

@@ -82,6 +82,7 @@
 #define qemu_ram_is_shared qemu_ram_is_shared_x86_64
 #define qemu_ram_pagesize qemu_ram_pagesize_x86_64
 #define qemu_ram_alloc_from_ptr qemu_ram_alloc_from_ptr_x86_64
+#define qemu_ram_alloc_part qemu_ram_alloc_part_x86_64
 #define qemu_ram_alloc qemu_ram_alloc_x86_64
 #define qemu_ram_free qemu_ram_free_x86_64
 #define qemu_map_ram_ptr qemu_map_ram_ptr_x86_64
@@ -125,8 +126,10 @@
 #define cpu_inl cpu_inl_x86_64
 #define memory_map memory_map_x86_64
 #define memory_map_io memory_map_io_x86_64
+#define memory_map_part memory_map_part_x86_64
 #define memory_map_ptr memory_map_ptr_x86_64
 #define memory_cow memory_cow_x86_64
+#define memory_transaction_commit memory_transaction_commit_x86_64
 #define memory_unmap memory_unmap_x86_64
 #define memory_moveout memory_moveout_x86_64
 #define memory_movein memory_movein_x86_64

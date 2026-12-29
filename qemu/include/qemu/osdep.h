@@ -328,6 +328,8 @@ void *qemu_memalign(size_t alignment, size_t size);
 void *qemu_anon_ram_alloc(struct uc_struct *uc, size_t size, uint64_t *align);
 void qemu_vfree(void *ptr);
 void qemu_anon_ram_free(struct uc_struct *uc, void *ptr, size_t size);
+/* Unidbg: gives the pages of a part of such memory, which nobody uses any more, back to the host */
+void qemu_anon_ram_discard(struct uc_struct *uc, void *ptr, size_t size);
 
 #define QEMU_MADV_INVALID -1
 

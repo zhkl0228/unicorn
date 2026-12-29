@@ -159,6 +159,22 @@ void qemu_anon_ram_free(struct uc_struct *uc, void *ptr, size_t size)
 #endif
 }
 
+void qemu_anon_ram_discard(struct uc_struct *uc, void *ptr, size_t size)
+{
+    uintptr_t mask = (uintptr_t)uc->qemu_real_host_page_size - 1;
+    uintptr_t start = ((uintptr_t)ptr + mask) & ~mask, end = ((uintptr_t)ptr + size) & ~mask;
+
+    if (start < end) {
+#if defined(__MINGW32__)
+        VirtualFree((void *)start, end - start, MEM_DECOMMIT);
+#elif defined(__APPLE__)
+        madvise((void *)start, end - start, MADV_FREE); /* MADV_DONTNEED leaves the pages where they are */
+#else
+        madvise((void *)start, end - start, MADV_DONTNEED);
+#endif
+    }
+}
+
 #if defined(__powerpc64__) && defined(__linux__)
 static size_t qemu_fd_getpagesize(struct uc_struct *uc)
 {

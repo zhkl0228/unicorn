@@ -648,6 +648,98 @@ static void test_many_regions(void)
     OK(uc_close(uc));
 }
 
+#define SPLIT_PAGES 128
+
+static uint32_t test_split_random(uint32_t *seed, uint32_t bound)
+{
+    *seed = *seed * 1103515245 + 12345;
+    return (*seed >> 16) % bound;
+}
+
+static void test_split_check(uc_engine *uc, uint64_t base, const int *perms, const uint64_t *values)
+{
+    uc_mem_region *regions;
+    uint64_t content[2];
+    uint32_t count, i, mapped = 0;
+    int page;
+
+    OK(uc_mem_regions(uc, &regions, &count));
+    for (i = 0; i < count; i++) {
+        for (page = (regions[i].begin - base) / 0x1000; page <= (regions[i].end - base) / 0x1000; page++) {
+            TEST_CHECK(perms[page] == regions[i].perms);
+            mapped++;
+        }
+    }
+    OK(uc_free(regions));
+    for (page = 0; page < SPLIT_PAGES; page++) {
+        if (perms[page] == -1) {
+            uc_assert_err(UC_ERR_READ_UNMAPPED, uc_mem_read(uc, base + page * 0x1000, content, 8));
+            continue;
+        }
+        mapped--;
+        OK(uc_mem_read(uc, base + page * 0x1000, &content[0], 8));
+        OK(uc_mem_read(uc, base + page * 0x1000 + 0xff8, &content[1], 8));
+        TEST_CHECK(content[0] == values[page] && content[1] == values[page]);
+        TEST_MSG("page %d: %" PRIx64 " %" PRIx64 " instead of %" PRIx64, page, content[0], content[1], values[page]);
+    }
+    TEST_CHECK(mapped == 0);
+}
+
+/* The parts of a split region keep their content and permissions, and what is mapped again after that is zero */
+static void test_split_regions(void)
+{
+    static const int all[] = {UC_PROT_NONE, UC_PROT_READ, UC_PROT_READ | UC_PROT_WRITE, UC_PROT_ALL};
+    uc_engine *uc;
+    uint64_t base = 0x100000, values[SPLIT_PAGES], next = 0;
+    uint32_t seed = 1;
+    int perms[SPLIT_PAGES], i, page, start, pages, perm, mapped;
+
+    OK(uc_open(UC_ARCH_ARM64, UC_MODE_ARM, &uc));
+    OK(uc_ctl_set_page_size(uc, 0x1000));
+    for (page = 0; page < SPLIT_PAGES; page++) {
+        perms[page] = -1;
+    }
+    for (i = 0; i < 3000; i++) {
+        start = test_split_random(&seed, SPLIT_PAGES);
+        pages = 1 + test_split_random(&seed, i % 50 ? 12 : SPLIT_PAGES);
+        pages = pages > SPLIT_PAGES - start ? SPLIT_PAGES - start : pages;
+        perm = all[test_split_random(&seed, 4)];
+        mapped = 0;
+        for (page = start; page < start + pages; page++) {
+            mapped += perms[page] != -1;
+        }
+        if (mapped == 0) {
+            OK(uc_mem_map(uc, base + start * 0x1000, pages * 0x1000, perm));
+            for (page = start; page < start + pages; page++) {
+                perms[page] = perm;
+                values[page] = 0;
+            }
+        } else if (mapped == pages && test_split_random(&seed, 3)) {
+            OK(uc_mem_protect(uc, base + start * 0x1000, pages * 0x1000, perm));
+            for (page = start; page < start + pages; page++) {
+                perms[page] = perm;
+            }
+        } else if (mapped == pages) {
+            OK(uc_mem_unmap(uc, base + start * 0x1000, pages * 0x1000));
+            for (page = start; page < start + pages; page++) {
+                perms[page] = -1;
+            }
+        }
+        for (page = start; page < start + pages; page += 3) {
+            if (perms[page] != -1) {
+                values[page] = ++next;
+                OK(uc_mem_write(uc, base + page * 0x1000, &next, 8));
+                OK(uc_mem_write(uc, base + page * 0x1000 + 0xff8, &next, 8));
+            }
+        }
+        if (i % 10 == 0) {
+            test_split_check(uc, base, perms, values);
+        }
+    }
+    test_split_check(uc, base, perms, values);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_map_wrapping", test_map_wrapping},
              {"test_mem_protect", test_mem_protect},
@@ -668,4 +760,5 @@ TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_virtual_to_physical", test_virtual_to_physical},
              {"test_virtual_write", test_virtual_write},
              {"test_many_regions", test_many_regions},
+             {"test_split_regions", test_split_regions},
              {NULL, NULL}};

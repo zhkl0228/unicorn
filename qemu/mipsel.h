@@ -82,6 +82,7 @@
 #define qemu_ram_is_shared qemu_ram_is_shared_mipsel
 #define qemu_ram_pagesize qemu_ram_pagesize_mipsel
 #define qemu_ram_alloc_from_ptr qemu_ram_alloc_from_ptr_mipsel
+#define qemu_ram_alloc_part qemu_ram_alloc_part_mipsel
 #define qemu_ram_alloc qemu_ram_alloc_mipsel
 #define qemu_ram_free qemu_ram_free_mipsel
 #define qemu_map_ram_ptr qemu_map_ram_ptr_mipsel
@@ -125,8 +126,10 @@
 #define cpu_inl cpu_inl_mipsel
 #define memory_map memory_map_mipsel
 #define memory_map_io memory_map_io_mipsel
+#define memory_map_part memory_map_part_mipsel
 #define memory_map_ptr memory_map_ptr_mipsel
 #define memory_cow memory_cow_mipsel
+#define memory_transaction_commit memory_transaction_commit_mipsel
 #define memory_unmap memory_unmap_mipsel
 #define memory_moveout memory_moveout_mipsel
 #define memory_movein memory_movein_mipsel

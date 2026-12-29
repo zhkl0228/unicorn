@@ -26,9 +26,10 @@
 
 //#define DEBUG_UNASSIGNED
 
-void memory_region_transaction_begin(void);
 static void memory_region_transaction_commit(MemoryRegion *mr);
 static void memory_region_destructor_container(MemoryRegion *mr);
+static void memory_region_destructor_ram(MemoryRegion *mr);
+static void memory_region_drop(MemoryRegion *mr);
 
 typedef struct AddrRange AddrRange;
 
@@ -235,8 +236,7 @@ static void memory_region_remove_mapped_block(struct uc_struct *uc, MemoryRegion
             //shift remainder of array down over deleted pointer
             memmove(&uc->mapped_blocks[i], &uc->mapped_blocks[i + 1], sizeof(MemoryRegion*) * (uc->mapped_block_count - i));
             if (free) {
-                mr->destructor(mr);
-                g_free(mr);
+                memory_region_drop(mr);
             }
             break;
         }
@@ -252,7 +252,7 @@ void memory_moveout(struct uc_struct *uc, MemoryRegion *mr)
      * The initial subregion is the one stored in mapped_blocks
      * Because CoW is done after the snapshot level is increased there is only on subregion with 
      */
-    memory_region_transaction_begin();
+    memory_region_transaction_begin(uc);
     MemoryRegion *mr_block = QTAILQ_FIRST(&mr->subregions);
 
     if (!mr_block) {
@@ -281,28 +281,43 @@ void memory_moveout(struct uc_struct *uc, MemoryRegion *mr)
 
 void memory_movein(struct uc_struct *uc, MemoryRegion *mr)
 {
-    memory_region_transaction_begin();
+    memory_region_transaction_begin(uc);
     memory_region_add_subregion_overlap(uc->system_memory, mr->addr, mr, mr->priority);
     uc->memory_region_update_pending = true;
     memory_region_transaction_commit(uc->system_memory);
 }
 
+/*
+ * Unidbg: maps a part of the memory of mr, which memory_unmap() has removed in the same transaction, instead of a copy
+ * of its content
+ */
+MemoryRegion *memory_map_part(struct uc_struct *uc, MemoryRegion *mr, hwaddr begin, size_t size)
+{
+    MemoryRegion *part = g_new(MemoryRegion, 1);
+
+    memory_region_init(uc, part, size);
+    part->ram = true;
+    part->terminates = true;
+    part->destructor = memory_region_destructor_ram;
+    part->perms = mr->perms;
+    part->readonly = mr->readonly;
+    part->ram_block = qemu_ram_alloc_part(uc, mr->ram_block, begin - mr->addr, size, part);
+
+    memory_region_add_subregion(uc->system_memory, begin, part);
+
+    return part;
+}
+
 void memory_unmap(struct uc_struct *uc, MemoryRegion *mr)
 {
-    hwaddr addr;
-
+    memory_region_transaction_begin(uc);
     if (uc->cpu) {
-        // We also need to remove all tb cache
+        // We also need to remove all tb cache. The end of the transaction flushes the TLB, see tcg_commit
         uc->uc_invalidate_tb(uc, mr->addr, int128_get64(mr->size));
-
-        // Make sure all pages associated with the MemoryRegion are flushed
-        // Only need to do this if we are in a running state
-        for (addr = mr->addr; (int64_t)(mr->end - addr) > 0; addr += uc->target_page_size) {
-           tlb_flush_page(uc->cpu, addr);
-        }
     }
     memory_region_del_subregion(uc->system_memory, mr);
     memory_region_remove_mapped_block(uc, mr, true);
+    memory_region_transaction_commit(uc->system_memory);
 }
 
 int memory_free(struct uc_struct *uc)
@@ -310,13 +325,13 @@ int memory_free(struct uc_struct *uc)
     MemoryRegion *subregion, *subregion_next;
     MemoryRegion *mr = uc->system_memory;
 
+    memory_region_transaction_begin(uc);
     QTAILQ_FOREACH_SAFE(subregion, &mr->subregions, subregions_link, subregion_next) {
         subregion->enabled = false;
         memory_region_del_subregion(uc->system_memory, subregion);
-        subregion->destructor(subregion);
-        /* destroy subregion */
-        g_free(subregion);
+        memory_region_drop(subregion);
     }
+    memory_region_transaction_commit(mr);
 
     return 0;
 }
@@ -1060,14 +1075,22 @@ static void address_space_update_topology(AddressSpace *as)
     address_space_set_flatview(as);
 }
 
-void memory_region_transaction_begin(void)
+void memory_region_transaction_begin(struct uc_struct *uc)
 {
+    uc->memory_region_transaction_depth++;
 }
 
 static void memory_region_transaction_commit(MemoryRegion *mr)
 {
-    AddressSpace *as = memory_region_to_address_space(mr);
+    struct uc_struct *uc = mr->uc;
+    AddressSpace *as;
     FlatView *fv = NULL;
+
+    if (--uc->memory_region_transaction_depth) {
+        return;
+    }
+
+    as = memory_region_to_address_space(mr);
     if (as)
         fv = address_space_to_flatview(as);
 
@@ -1084,6 +1107,24 @@ static void memory_region_transaction_commit(MemoryRegion *mr)
         mr->uc->memory_region_update_pending = false;
         MEMORY_LISTENER_CALL_GLOBAL(mr->uc, commit, Forward);
     }
+
+    while ((mr = uc->dropped_regions)) {
+        uc->dropped_regions = mr->container;
+        mr->destructor(mr);
+        g_free(mr);
+    }
+}
+
+void memory_transaction_commit(struct uc_struct *uc)
+{
+    memory_region_transaction_commit(uc->system_memory);
+}
+
+/* Unidbg: destroys a region at the end of the transaction that has removed it */
+static void memory_region_drop(MemoryRegion *mr)
+{
+    mr->container = mr->uc->dropped_regions;
+    mr->uc->dropped_regions = mr;
 }
 
 static void memory_region_destructor_none(MemoryRegion *mr)
@@ -1286,7 +1327,7 @@ uint64_t memory_region_size(MemoryRegion *mr)
 void memory_region_set_readonly(MemoryRegion *mr, bool readonly)
 {
     if (mr->readonly != readonly) {
-        memory_region_transaction_begin();
+        memory_region_transaction_begin(mr->uc);
         mr->readonly = readonly;
         mr->uc->memory_region_update_pending |= mr->enabled;
         memory_region_transaction_commit(mr);
@@ -1325,7 +1366,7 @@ static void memory_region_update_container_subregions(MemoryRegion *subregion)
     MemoryRegion *mr = subregion->container;
     MemoryRegion *other;
 
-    memory_region_transaction_begin();
+    memory_region_transaction_begin(mr->uc);
 
     /* Those of the same priority are in the order of their addresses, which
      * render_memory_region() is fast for, unless they overlap: a later one is
@@ -1376,7 +1417,7 @@ void memory_region_add_subregion_overlap(MemoryRegion *mr,
 void memory_region_del_subregion(MemoryRegion *mr,
                                  MemoryRegion *subregion)
 {
-    memory_region_transaction_begin();
+    memory_region_transaction_begin(mr->uc);
     assert(subregion->container == mr);
     subregion->container = NULL;
     QTAILQ_REMOVE(&mr->subregions, subregion, subregions_link);
@@ -1549,7 +1590,7 @@ void address_space_destroy(AddressSpace *as)
     MemoryRegion *root = as->root;
 
     /* Flush out anything from MemoryListeners listening in on this */
-    memory_region_transaction_begin();
+    memory_region_transaction_begin(root->uc);
     as->root = NULL;
     memory_region_transaction_commit(root);
     QTAILQ_REMOVE(&as->uc->address_spaces, as, address_spaces_link);

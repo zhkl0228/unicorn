@@ -196,7 +196,10 @@ static inline void uc_common_init(struct uc_struct* uc)
     uc->vm_start = vm_start;
     uc->memory_map = memory_map;
     uc->memory_map_ptr = memory_map_ptr;
+    uc->memory_map_part = memory_map_part;
     uc->memory_unmap = memory_unmap;
+    uc->memory_transaction_begin = memory_region_transaction_begin;
+    uc->memory_transaction_commit = memory_transaction_commit;
     uc->memory_moveout = memory_moveout;
     uc->memory_movein = memory_movein;
     uc->readonly_mem = memory_region_set_readonly;

@@ -82,6 +82,7 @@ qemu_ram_get_used_length \
 qemu_ram_is_shared \
 qemu_ram_pagesize \
 qemu_ram_alloc_from_ptr \
+qemu_ram_alloc_part \
 qemu_ram_alloc \
 qemu_ram_free \
 qemu_map_ram_ptr \
@@ -125,8 +126,10 @@ cpu_inw \
 cpu_inl \
 memory_map \
 memory_map_io \
+memory_map_part \
 memory_map_ptr \
 memory_cow \
+memory_transaction_commit \
 memory_unmap \
 memory_moveout \
 memory_movein \

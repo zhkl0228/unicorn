@@ -1153,6 +1153,30 @@ RAMBlock *qemu_ram_alloc_from_ptr(struct uc_struct *uc, ram_addr_t size, void *h
     return new_block;
 }
 
+/*
+ * Unidbg: a block for a part of the memory of another one that goes away. The host memory is freed with the last of
+ * its parts, unless the user of unicorn has given it.
+ */
+RAMBlock *qemu_ram_alloc_part(struct uc_struct *uc, RAMBlock *block, ram_addr_t offset, ram_addr_t size,
+                              MemoryRegion *mr)
+{
+    RAMBlock *part = qemu_ram_alloc_from_ptr(uc, size, block->host + offset, mr);
+
+    if (!(block->flags & RAM_PREALLOC)) {
+        block->shared = g_new(RAMShared, 1);
+        block->shared->host = block->host;
+        block->shared->size = block->max_length;
+        block->shared->users = 1;
+        block->flags |= RAM_PREALLOC;
+    }
+    if (block->shared) {
+        part->shared = block->shared;
+        part->shared->users++;
+        block->split = true;
+    }
+    return part;
+}
+
 RAMBlock *qemu_ram_alloc(struct uc_struct *uc, ram_addr_t size, MemoryRegion *mr)
 {
     return qemu_ram_alloc_from_ptr(uc, size, NULL, mr);
@@ -1160,9 +1184,15 @@ RAMBlock *qemu_ram_alloc(struct uc_struct *uc, ram_addr_t size, MemoryRegion *mr
 
 static void reclaim_ramblock(struct uc_struct *uc, RAMBlock *block)
 {
-    if (block->flags & RAM_PREALLOC) {
+    if (block->shared) {
+        if (--block->shared->users == 0) {
+            qemu_anon_ram_free(uc, block->shared->host, block->shared->size);
+            g_free(block->shared);
+        } else if (!block->split) {
+            qemu_anon_ram_discard(uc, block->host, block->max_length);
+        }
+    } else if (block->flags & RAM_PREALLOC) {
         ;
-    } else if (false) {
     } else {
         if (!ram_cache_put(uc, block)) {
             qemu_anon_ram_free(uc, block->host, block->max_length);

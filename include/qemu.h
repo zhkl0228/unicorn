@@ -20,6 +20,13 @@ struct uc_struct;
 
 // This struct is originally from qemu/include/exec/ramblock.h
 // Temporarily moved here since there is circular inclusion.
+// Unidbg: host memory that the blocks of a split region have in common, see qemu_ram_alloc_part
+typedef struct RAMShared {
+    void *host;
+    size_t size;
+    size_t users;
+} RAMShared;
+
 struct RAMBlock {
     struct MemoryRegion *mr;
     uint8_t *host;
@@ -30,6 +37,8 @@ struct RAMBlock {
     /* RCU-enabled, writes protected by the ramlist lock */
     QLIST_ENTRY(RAMBlock) next;
     size_t page_size;
+    RAMShared *shared; // Unidbg: instead of host memory of its own
+    bool split;        // Unidbg: other blocks have taken over its part of that
 };
 
 typedef struct {
