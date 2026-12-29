@@ -131,21 +131,20 @@ QEMU_BUILD_BUG_ON(sizeof(CPUTLBEntry) != (1 << CPU_TLB_ENTRY_BITS));
  */
 typedef struct CPUIOTLBEntry {
     /*
-     * @addr contains:
-     *  - in the lower TARGET_PAGE_BITS, a physical section number
-     *  - with the lower TARGET_PAGE_BITS masked off, an offset which
-     *    must be added to the virtual address to obtain:
-     *     + the ram_addr_t of the target RAM (if the physical section
-     *       number is PHYS_SECTION_NOTDIRTY or PHYS_SECTION_ROM)
-     *     + the offset within the target MemoryRegion (otherwise)
+     * @addr contains
+     * an offset which must be added to the virtual address to obtain:
+     *  + the ram_addr_t of the target RAM (for RAM)
+     *  + the offset within the target MemoryRegion (otherwise)
      */
     hwaddr addr;
     MemTxAttrs attrs;
-#if UINTPTR_MAX == UINT64_MAX
-    /* Direct RAM section in the same dispatch, valid only with this TLB tag.
-     * This occupies existing tail padding on the supported 64-bit hosts. */
-    uint32_t ram_section_index;
-#endif
+    /* The physical section number. Every mapping has a section, and there can
+     * be more of them than a page has bytes, so the number does not fit in the
+     * lower TARGET_PAGE_BITS of @addr. It occupies tail padding. */
+    uint32_t section_index : 31;
+    /* Whether it is a direct RAM section in the same dispatch, valid only with
+     * this TLB tag. */
+    uint32_t direct_ram : 1;
 } CPUIOTLBEntry;
 
 /*

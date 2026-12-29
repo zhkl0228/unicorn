@@ -589,6 +589,65 @@ static void test_virtual_write(void)
     OK(uc_close(uc));
 }
 
+#define MANY_REGIONS 6000
+
+static uint64_t test_many_regions_mmio_read(uc_engine *uc, uint64_t offset, unsigned size, void *user_data)
+{
+    return 0x1230 + offset / 0x1000;
+}
+
+static void test_many_regions_mmio_write(uc_engine *uc, uint64_t offset, unsigned size, uint64_t value,
+                                         void *user_data)
+{
+    *(uint64_t *)user_data = value * 0x10000 + offset;
+}
+
+/* More regions than a page has bytes: each access has the permissions and the callbacks of its own region. */
+static void test_many_regions(void)
+{
+    uc_engine *uc;
+    uint64_t code = 0x1000, base = 0x100000, mmio = 0x80000000, written = 0;
+    uint64_t address, value, content;
+    int i;
+    /*
+     * str x1, [x0]
+     * str w1, [x0]
+     * ldr w2, [x0]
+     */
+    char store[] = "\x01\x00\x00\xf9\x01\x00\x00\xb9\x02\x00\x40\xb9";
+
+    OK(uc_open(UC_ARCH_ARM64, UC_MODE_ARM, &uc));
+    OK(uc_mem_map(uc, code, 0x1000, UC_PROT_READ | UC_PROT_EXEC));
+    OK(uc_mem_write(uc, code, store, sizeof(store) - 1));
+    /* From both ends to the middle, and only each hundredth one is writable */
+    for (i = 0; i < MANY_REGIONS; i++) {
+        int region = i % 2 ? MANY_REGIONS - 1 - i / 2 : i / 2;
+        OK(uc_mem_map(uc, base + region * 0x2000, 0x1000, region % 100 ? UC_PROT_READ : UC_PROT_READ | UC_PROT_WRITE));
+    }
+    OK(uc_mmio_map(uc, mmio, 0x2000, test_many_regions_mmio_read, NULL, test_many_regions_mmio_write, &written));
+
+    for (i = 0; i < MANY_REGIONS; i += 50) {
+        address = base + i * 0x2000 + 8;
+        value = 0x1111000000000000 + i;
+        OK(uc_reg_write(uc, UC_ARM64_REG_X0, &address));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &value));
+        uc_assert_err((i % 100 ? UC_ERR_WRITE_PROT : UC_ERR_OK), uc_emu_start(uc, code, code + 4, 0, 0));
+        OK(uc_mem_read(uc, address, &content, sizeof(content)));
+        TEST_CHECK(content == (i % 100 ? 0 : value));
+    }
+
+    address = mmio + 0x1008;
+    value = 5;
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &address));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &value));
+    OK(uc_emu_start(uc, code + 4, code + 12, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X2, &content));
+    TEST_CHECK(written == 0x51008);
+    TEST_CHECK(content == 0x1231);
+
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_map_wrapping", test_map_wrapping},
              {"test_mem_protect", test_mem_protect},
@@ -608,4 +667,5 @@ TEST_LIST = {{"test_map_correct", test_map_correct},
               test_mem_read_and_write_large_memory_block},
              {"test_virtual_to_physical", test_virtual_to_physical},
              {"test_virtual_write", test_virtual_write},
+             {"test_many_regions", test_many_regions},
              {NULL, NULL}};

@@ -880,7 +880,7 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
         }
     } else {
         /* I/O or ROMD */
-        iotlb = memory_region_section_get_iotlb(cpu, section) + xlat;
+        iotlb = xlat;
         /*
          * Writes to romd devices must go through MMIO to enable write.
          * Reads to romd devices go through the ram_ptr found above,
@@ -920,12 +920,10 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
 
     /* refill the tlb */
     /*
-     * At this point iotlb contains a physical section number in the lower
-     * TARGET_PAGE_BITS, and either
+     * At this point iotlb contains either
      *  + the ram_addr_t of the page base of the target RAM (RAM)
      *  + the offset within section->mr of the page base (I/O, ROMD)
-     * We subtract the vaddr_page (which is page aligned and thus won't
-     * disturb the low bits) to give an offset which can be added to the
+     * We subtract the vaddr_page to give an offset which can be added to the
      * (non-page-aligned) vaddr of the eventual memory access to get
      * the MemoryRegion offset for the access. Note that the vaddr we
      * subtract here is that of the page base, and not the same as the
@@ -933,24 +931,19 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
      */
     desc->iotlb[index].addr = iotlb - vaddr_page;
     desc->iotlb[index].attrs = attrs;
-#if UINTPTR_MAX == UINT64_MAX
-    desc->iotlb[index].ram_section_index = UINT32_MAX;
+    desc->iotlb[index].section_index = memory_region_section_get_iotlb(cpu, section);
     /* A direct section in the original dispatch covering the complete physical
      * page is also the result of the ordinary physical-address mapping query.
      * Section bounds (not just MemoryRegion bounds) exclude subpage/IOMMU
      * redirections that would select a different mapping. */
-    if (is_ram && !section->mr->subpage && section->fv &&
+    desc->iotlb[index].direct_ram = is_ram && !section->mr->subpage && section->fv &&
         flatview_to_dispatch(section->fv) == cpu->cpu_ases[asidx].memory_dispatch &&
         cpu->cpu_ases[asidx].memory_dispatch ==
             address_space_to_dispatch(&cpu->uc->address_space_memory) &&
         paddr_page >= section->offset_within_address_space &&
         int128_ge(section->size,
                   int128_add(int128_make64(paddr_page - section->offset_within_address_space),
-                             int128_make64(TARGET_PAGE_SIZE)))) {
-        desc->iotlb[index].ram_section_index =
-            memory_region_section_get_iotlb(cpu, section);
-    }
-#endif
+                             int128_make64(TARGET_PAGE_SIZE)));
 
     /* Now calculate the new entry */
     tn.addend = addend - vaddr_page;
@@ -996,18 +989,6 @@ void tlb_set_page(CPUState *cpu, target_ulong vaddr,
                             prot, mmu_idx, size);
 }
 
-static inline ram_addr_t qemu_ram_addr_from_host_nofail(struct uc_struct *uc, void *ptr)
-{
-    ram_addr_t ram_addr;
-
-    ram_addr = qemu_ram_addr_from_host(uc, ptr);
-    if (ram_addr == RAM_ADDR_INVALID) {
-        // error_report("Bad ram pointer %p", ptr);
-        abort();
-    }
-    return ram_addr;
-}
-
 /*
  * Note: tlb_fill() can trigger a resize of the TLB. This means that all of the
  * caller's prior references to the TLB table (e.g. CPUTLBEntry pointers) must
@@ -1043,7 +1024,7 @@ static uint64_t io_readx(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
     uint64_t val;
     MemTxResult r;
 
-    section = iotlb_to_section(cpu, iotlbentry->addr, iotlbentry->attrs);
+    section = iotlb_to_section(cpu, iotlbentry->section_index, iotlbentry->attrs);
     mr = section->mr;
     mr_offset = (iotlbentry->addr & TARGET_PAGE_MASK) + addr;
     cpu->mem_io_pc = retaddr;
@@ -1077,7 +1058,7 @@ static void io_writex(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
     MemoryRegion *mr;
     MemTxResult r;
 
-    section = iotlb_to_section(cpu, iotlbentry->addr, iotlbentry->attrs);
+    section = iotlb_to_section(cpu, iotlbentry->section_index, iotlbentry->attrs);
     mr = section->mr;
     mr_offset = (iotlbentry->addr & TARGET_PAGE_MASK) + addr;
     if (!cpu->can_do_io) {
@@ -1165,7 +1146,6 @@ tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, target_ulong addr,
     uintptr_t mmu_idx = cpu_mmu_index(env, true);
     uintptr_t index = tlb_index(env, mmu_idx, addr);
     CPUTLBEntry *entry = tlb_entry(env, mmu_idx, addr);
-    void *p;
 
     if (unlikely(!tlb_hit(uc, entry->addr_code, addr))) {
         if (!VICTIM_TLB_HIT(addr_code, addr)) {
@@ -1192,11 +1172,10 @@ tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, target_ulong addr,
         return -1;
     }
 
-    p = (void *)((uintptr_t)addr + entry->addend);
     if (hostp) {
-        *hostp = p;
+        *hostp = (void *)((uintptr_t)addr + entry->addend);
     }
-    return qemu_ram_addr_from_host_nofail(env->uc, p);
+    return env_tlb(env)->d[mmu_idx].iotlb[index].addr + addr;
 }
 
 tb_page_addr_t get_page_addr_code(CPUArchState *env, target_ulong addr)
@@ -2231,8 +2210,8 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
      * Invalid/subpage entries, snapshots and write hooks use the old query. */
     if (mapping_stable && tlb_hit(uc, tlb_addr_write(entry), addr)) {
         CPUIOTLBEntry *io = &env_tlb(env)->d[mmu_idx].iotlb[index];
-        if (io->ram_section_index != UINT32_MAX) {
-            mr = memory_region_from_cached_ram_section(uc, io->ram_section_index);
+        if (io->direct_ram) {
+            mr = memory_region_from_cached_ram_section(uc, io->section_index);
         }
     }
 #endif
@@ -2525,9 +2504,9 @@ void helper_ret_stb_mmu(CPUArchState *env, target_ulong addr, uint8_t val,
         if (tlb_addr_write(entry) == ((addr & TARGET_PAGE_MASK) | TLB_NOTDIRTY)) {
             uintptr_t index = tlb_index(env, mmu_idx, addr);
             CPUIOTLBEntry *io = &env_tlb(env)->d[mmu_idx].iotlb[index];
-            if (io->ram_section_index != UINT32_MAX) {
+            if (io->direct_ram) {
                 MemoryRegion *mr = memory_region_from_cached_ram_section(
-                        uc, io->ram_section_index);
+                        uc, io->section_index);
                 if (mr && mr->ram && !mr->readonly && (mr->perms & UC_PROT_WRITE)) {
                     notdirty_write(env_cpu(env), addr, 1, io, retaddr, entry, mr);
                     stb_p((void *)((uintptr_t)addr + entry->addend), val);
@@ -2582,9 +2561,9 @@ void helper_le_stl_mmu(CPUArchState *env, target_ulong addr, uint32_t val,
         if (tlb_addr_write(entry) == ((addr & TARGET_PAGE_MASK) | TLB_NOTDIRTY)) {
             uintptr_t index = tlb_index(env, mmu_idx, addr);
             CPUIOTLBEntry *io = &env_tlb(env)->d[mmu_idx].iotlb[index];
-            if (io->ram_section_index != UINT32_MAX) {
+            if (io->direct_ram) {
                 MemoryRegion *mr = memory_region_from_cached_ram_section(
-                        uc, io->ram_section_index);
+                        uc, io->section_index);
                 if (mr && mr->ram && !mr->readonly && (mr->perms & UC_PROT_WRITE)) {
                     notdirty_write(env_cpu(env), addr, 4, io, retaddr, entry, mr);
                     stl_le_p((void *)((uintptr_t)addr + entry->addend), val);
@@ -2630,9 +2609,9 @@ void helper_le_stq_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
         if (tlb_addr_write(entry) == ((addr & TARGET_PAGE_MASK) | TLB_NOTDIRTY)) {
             uintptr_t index = tlb_index(env, mmu_idx, addr);
             CPUIOTLBEntry *io = &env_tlb(env)->d[mmu_idx].iotlb[index];
-            if (io->ram_section_index != UINT32_MAX) {
+            if (io->direct_ram) {
                 MemoryRegion *mr = memory_region_from_cached_ram_section(
-                        uc, io->ram_section_index);
+                        uc, io->section_index);
                 if (mr && mr->ram && !mr->readonly && (mr->perms & UC_PROT_WRITE)) {
                     notdirty_write(env_cpu(env), addr, 8, io, retaddr, entry, mr);
                     stq_le_p((void *)((uintptr_t)addr + entry->addend), val);

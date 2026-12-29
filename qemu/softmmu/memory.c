@@ -748,8 +748,11 @@ static void render_memory_region(FlatView *view,
     fr.mr = mr;
     fr.readonly = readonly;
 
-    /* Render the region itself into any gaps left by the current view. */
-    for (i = 0; i < view->nr && int128_nz(remain); ++i) {
+    /* Render the region itself into any gaps left by the current view. In most
+     * cases it comes behind all of that. */
+    i = view->nr && int128_ge(base, addrrange_end(view->ranges[view->nr - 1].addr)) ?
+        view->nr : 0;
+    for (; i < view->nr && int128_nz(remain); ++i) {
         if (int128_ge(base, addrrange_end(view->ranges[i].addr))) {
             continue;
         }
@@ -1324,8 +1327,13 @@ static void memory_region_update_container_subregions(MemoryRegion *subregion)
 
     memory_region_transaction_begin();
 
+    /* Those of the same priority are in the order of their addresses, which
+     * render_memory_region() is fast for, unless they overlap: a later one is
+     * visible then. */
     QTAILQ_FOREACH(other, &mr->subregions, subregions_link) {
-        if (subregion->priority >= other->priority) {
+        if (subregion->priority > other->priority ||
+            (subregion->priority == other->priority &&
+             (subregion->addr < other->end || other->end <= other->addr))) {
             QTAILQ_INSERT_BEFORE(other, subregion, subregions_link);
             goto done;
         }

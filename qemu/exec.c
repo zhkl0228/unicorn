@@ -90,7 +90,7 @@ typedef struct subpage_t {
     MemoryRegion iomem;
     FlatView *fv;
     hwaddr base;
-    uint16_t sub_section[];
+    uint32_t sub_section[];
 } subpage_t;
 
 #define PHYS_SECTION_UNASSIGNED 0
@@ -130,7 +130,7 @@ static uint32_t phys_map_node_alloc(PhysPageMap *map, bool leaf)
 }
 
 static void phys_page_set_level(PhysPageMap *map, PhysPageEntry *lp,
-                                hwaddr *index, uint64_t *nb, uint16_t leaf,
+                                hwaddr *index, uint64_t *nb, uint32_t leaf,
                                 int level)
 {
     PhysPageEntry *p;
@@ -157,7 +157,7 @@ static void phys_page_set_level(PhysPageMap *map, PhysPageEntry *lp,
 
 static void phys_page_set(AddressSpaceDispatch *d,
                           hwaddr index, uint64_t nb,
-                          uint16_t leaf)
+                          uint32_t leaf)
 {
 #ifdef TARGET_ARM
     struct uc_struct *uc = d->uc;
@@ -822,20 +822,17 @@ hwaddr memory_region_section_get_iotlb(CPUState *cpu,
 }
 
 static int subpage_register(struct uc_struct *uc, subpage_t *mmio, uint32_t start, uint32_t end,
-                            uint16_t section);
+                            uint32_t section);
 static subpage_t *subpage_init(struct uc_struct *, FlatView *fv, hwaddr base);
 
 static void *(*phys_mem_alloc)(struct uc_struct *uc, size_t size, uint64_t *align) =
                                qemu_anon_ram_alloc;
 
-static uint16_t phys_section_add(struct uc_struct *uc, PhysPageMap *map,
+static uint32_t phys_section_add(struct uc_struct *uc, PhysPageMap *map,
                                  MemoryRegionSection *section)
 {
-    /* The physical section number is ORed with a page-aligned
-     * pointer to produce the iotlb entries.  Thus it should
-     * never overflow into the page-aligned value.
-     */
-    assert(map->sections_nb < TARGET_PAGE_SIZE);
+    /* The physical section number has to fit in PhysPageEntry.ptr. */
+    assert(map->sections_nb < PHYS_MAP_NODE_NIL);
 
     if (map->sections_nb == map->sections_nb_alloc) {
         map->sections_nb_alloc = MAX(map->sections_nb_alloc * 2, 16);
@@ -903,7 +900,7 @@ static void register_multipage(struct uc_struct *uc, FlatView *fv,
 {
     AddressSpaceDispatch *d = flatview_to_dispatch(fv);
     hwaddr start_addr = section->offset_within_address_space;
-    uint16_t section_index = phys_section_add(uc, &d->map, section);
+    uint32_t section_index = phys_section_add(uc, &d->map, section);
     uint64_t num_pages = int128_get64(int128_rshift(section->size,
                                                     TARGET_PAGE_BITS));
 
@@ -956,67 +953,41 @@ void flatview_add_to_dispatch(struct uc_struct *uc, FlatView *fv, MemoryRegionSe
     register_subpage(uc, fv, &remain);
 }
 
-static ram_addr_t find_ram_offset_last(struct uc_struct *uc, ram_addr_t size)
-{
-    ram_addr_t result = 0;
-    RAMBlock *block = uc->ram_list.last_block;
-
-    result = block->offset + block->max_length;
-
-    if (result + size > RAM_ADDR_MAX) {
-        abort();
-    }
-    return result;
-}
-
-/* Allocate space within the ram_addr_t space that governs the
- * dirty bitmaps.
- * Called with the ramlist lock held.
+/* Allocate space within the ram_addr_t space: the smallest gap between the
+ * blocks that is large enough, or what comes behind all of them. The list has
+ * them in the order of their offsets.
+ * @prev: the block that the new one comes behind, NULL when it is the first
  */
-static ram_addr_t find_ram_offset(struct uc_struct *uc, ram_addr_t size)
+static ram_addr_t find_ram_offset(struct uc_struct *uc, ram_addr_t size,
+                                  RAMBlock **prev)
 {
-    RAMBlock *block, *next_block;
-    ram_addr_t offset = RAM_ADDR_MAX, mingap = RAM_ADDR_MAX;
+    RAMBlock *block, *last = NULL;
+    ram_addr_t offset = RAM_ADDR_MAX, mingap = RAM_ADDR_MAX, end = 0;
 
     assert(size != 0); /* it would hand out same offset multiple times */
 
-    if (QLIST_EMPTY_RCU(&uc->ram_list.blocks)) {
-        return 0;
-    }
-
-    if (!uc->ram_list.freed) {
-        return find_ram_offset_last(uc, size);
-    }
-
-    RAMBLOCK_FOREACH(block) {
-        ram_addr_t candidate, next = RAM_ADDR_MAX;
-
-        /* Align blocks to start on a 'long' in the bitmap
-         * which makes the bitmap sync'ing take the fast path.
-         */
-        candidate = block->offset + block->max_length;
-        candidate = ROUND_UP(candidate, BITS_PER_LONG << TARGET_PAGE_BITS);
-
-        /* Search for the closest following block
-         * and find the gap.
-         */
-        RAMBLOCK_FOREACH(next_block) {
-            if (next_block->offset >= candidate) {
-                next = MIN(next, next_block->offset);
+    if (!uc->ram_list.freed) { /* there is no gap */
+        last = uc->ram_list.last_block;
+        end = last ? last->offset + last->max_length : 0;
+    } else {
+        RAMBLOCK_FOREACH(block) {
+            ram_addr_t gap = block->offset - end;
+            if (gap >= size && gap < mingap) {
+                offset = end;
+                mingap = gap;
+                *prev = last;
             }
-        }
-
-        /* If it fits remember our place and remember the size
-         * of gap, but keep going so that we might find a smaller
-         * gap to fill so avoiding fragmentation.
-         */
-        if (next - candidate >= size && next - candidate < mingap) {
-            offset = candidate;
-            mingap = next - candidate;
+            end = block->offset + block->max_length;
+            last = block;
         }
     }
 
     if (offset == RAM_ADDR_MAX) {
+        offset = end;
+        *prev = last;
+    }
+
+    if (offset + size < offset) {
         fprintf(stderr, "Failed to find gap of requested size: %" PRIu64 "\n",
                 (uint64_t)size);
         abort();
@@ -1106,10 +1077,9 @@ static bool ram_cache_put(struct uc_struct *uc, RAMBlock *block)
 
 static void ram_block_add(struct uc_struct *uc, RAMBlock *new_block)
 {
-    RAMBlock *block;
-    RAMBlock *last_block = NULL;
+    RAMBlock *prev;
 
-    new_block->offset = find_ram_offset(uc, new_block->max_length);
+    new_block->offset = find_ram_offset(uc, new_block->max_length, &prev);
 
     if (!new_block->host) {
         new_block->host = ram_cache_take(uc, new_block->max_length,
@@ -1129,31 +1099,12 @@ static void ram_block_add(struct uc_struct *uc, RAMBlock *new_block)
         // memory_try_enable_merging(new_block->host, new_block->max_length);
     }
 
-    /* Keep the list sorted from biggest to smallest block.  Unlike QTAILQ,
-     * QLIST (which has an RCU-friendly variant) does not have insertion at
-     * tail, so save the last element in last_block.
-     */
-    if (uc->ram_list.freed || new_block->max_length > uc->target_page_size) {
-        RAMBLOCK_FOREACH(block) {
-            last_block = block;
-            if (block->max_length < new_block->max_length) {
-                break;
-            }
-        }
+    if (prev) {
+        QLIST_INSERT_AFTER_RCU(prev, new_block, next);
     } else {
-        last_block = uc->ram_list.last_block;
-        block = NULL;
-    }
-
-    if (block) {
-        QLIST_INSERT_BEFORE_RCU(block, new_block, next);
-    } else if (last_block) {
-        QLIST_INSERT_AFTER_RCU(last_block, new_block, next);
-        uc->ram_list.last_block = new_block;
-    } else { /* list is empty */
         QLIST_INSERT_HEAD_RCU(&uc->ram_list.blocks, new_block, next);
-        uc->ram_list.last_block = new_block;
     }
+    uc->ram_list.last_block = new_block; /* only used while there is no gap */
     uc->ram_list.mru_block = NULL;
 
     /* Write list before version */
@@ -1427,7 +1378,7 @@ static const MemoryRegionOps subpage_ops = {
 };
 
 static int subpage_register(struct uc_struct *uc, subpage_t *mmio, uint32_t start, uint32_t end,
-                            uint16_t section)
+                            uint32_t section)
 {
     int idx, eidx;
 
@@ -1451,7 +1402,7 @@ static subpage_t *subpage_init(struct uc_struct *uc, FlatView *fv, hwaddr base)
     subpage_t *mmio;
 
     /* mmio->sub_section is set to PHYS_SECTION_UNASSIGNED with g_malloc0 */
-    mmio = g_malloc0(sizeof(subpage_t) + TARGET_PAGE_SIZE * sizeof(uint16_t));
+    mmio = g_malloc0(sizeof(subpage_t) + TARGET_PAGE_SIZE * sizeof(uint32_t));
     mmio->fv = fv;
     mmio->base = base;
     memory_region_init_io(fv->root->uc, &mmio->iomem, &subpage_ops, mmio,
@@ -1466,7 +1417,7 @@ static subpage_t *subpage_init(struct uc_struct *uc, FlatView *fv, hwaddr base)
     return mmio;
 }
 
-static uint16_t dummy_section(struct uc_struct *uc, PhysPageMap *map, FlatView *fv, MemoryRegion *mr)
+static uint32_t dummy_section(struct uc_struct *uc, PhysPageMap *map, FlatView *fv, MemoryRegion *mr)
 {
     assert(fv);
     MemoryRegionSection section = {
@@ -1483,15 +1434,12 @@ static uint16_t dummy_section(struct uc_struct *uc, PhysPageMap *map, FlatView *
 MemoryRegionSection *iotlb_to_section(CPUState *cpu,
                                       hwaddr index, MemTxAttrs attrs)
 {
-#ifdef TARGET_ARM
-    struct uc_struct *uc = cpu->uc;
-#endif
     int asidx = cpu_asidx_from_attrs(cpu, attrs);
     CPUAddressSpace *cpuas = &cpu->cpu_ases[asidx];
     AddressSpaceDispatch *d = cpuas->memory_dispatch;
     MemoryRegionSection *sections = d->map.sections;
 
-    return &sections[index & ~TARGET_PAGE_MASK];
+    return &sections[index];
 }
 
 /* The caller must hold a matching valid RAM TLB entry whose fill proved
@@ -1501,7 +1449,7 @@ MemoryRegion *memory_region_from_cached_ram_section(struct uc_struct *uc,
                                                    uint32_t index)
 {
     AddressSpaceDispatch *d = address_space_to_dispatch(&uc->address_space_memory);
-    return d->map.sections[index & ~TARGET_PAGE_MASK].mr;
+    return d->map.sections[index].mr;
 }
 
 static void io_mem_init(struct uc_struct *uc)
@@ -1514,7 +1462,7 @@ AddressSpaceDispatch *address_space_dispatch_new(struct uc_struct *uc, FlatView 
 {
     AddressSpaceDispatch *d = g_new0(AddressSpaceDispatch, 1);
 #ifndef NDEBUG
-    uint16_t n;
+    uint32_t n;
 
     n = dummy_section(uc, &d->map, fv, &(uc->io_mem_unassigned));
     assert(n == PHYS_SECTION_UNASSIGNED);
