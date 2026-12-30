@@ -1184,6 +1184,60 @@ static void test_arm_hints(void)
     OK(uc_close(uc));
 }
 
+/*
+ * The bits that should be zero, where other instructions have a register, are nothing that a CPU looks at: TinyCC, the C
+ * compiler in Frida, sets those of a comparison. A Cortex-A72 runs all of these.
+ */
+static void test_arm_should_be_zero(void)
+{
+    static const struct {
+        uint32_t insn;
+        bool zero;
+    } cases[] = {
+        {0xe3501005, true}, // cmp r0, #5
+        {0xe350f005, true}, // cmp r0, #5
+        {0xe1501002, true}, // cmp r0, r2
+        {0xe1501312, true}, // cmp r0, r2, lsl r3
+        {0xe3701000, false}, // cmn r0, #0
+        {0xe1701003, false}, // cmn r0, r3
+        {0xe1701313, false}, // cmn r0, r3, lsl r3
+        {0xe3101008, true}, // tst r0, #8
+        {0xe1101003, true}, // tst r0, r3
+        {0xe1101313, true}, // tst r0, r3, lsl r3
+        {0xe3301005, true}, // teq r0, #5
+        {0xe1301002, true}, // teq r0, r2
+        {0xe1301312, true}, // teq r0, r2, lsl r3
+        {0xe3b14000, true}, // movs r4, #0
+        {0xe1b14003, true}, // movs r4, r3
+        {0xe1b14313, true}, // movs r4, r3, lsl r3
+        {0xe3f14000, false}, // mvns r4, #0
+        {0xe1f14003, false}, // mvns r4, r3
+        {0xe1f14313, false}, // mvns r4, r3, lsl r3
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uc_engine *uc;
+        uint32_t insn = LEINT32(cases[i].insn);
+        int r0 = 5, r1 = 7, r2 = 5, r3 = 0;
+        uint32_t cpsr = 0;
+
+        uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, (char *)&insn,
+                        sizeof(insn), UC_CPU_ARM_CORTEX_A15);
+        OK(uc_reg_write(uc, UC_ARM_REG_R0, &r0));
+        OK(uc_reg_write(uc, UC_ARM_REG_R1, &r1));
+        OK(uc_reg_write(uc, UC_ARM_REG_R2, &r2));
+        OK(uc_reg_write(uc, UC_ARM_REG_R3, &r3));
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(insn), 0, 0));
+        OK(uc_reg_read(uc, UC_ARM_REG_R1, &r1));
+        OK(uc_reg_read(uc, UC_ARM_REG_CPSR, &cpsr));
+        TEST_CHECK(r1 == 7);
+        TEST_CHECK(((cpsr >> 30) & 1) == cases[i].zero);
+        TEST_MSG("insn=0x%x cpsr=0x%x", cases[i].insn, cpsr);
+        OK(uc_close(uc));
+    }
+}
+
 /* A store that fails in an IT block ends the run there, as a load does. */
 static void test_arm_it_block_fault(void)
 {
@@ -1285,6 +1339,7 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_svc_hvc_syndrome", test_arm_svc_hvc_syndrome},
              {"test_arm_mem_hook_write_pc", test_arm_mem_hook_write_pc},
              {"test_arm_hints", test_arm_hints},
+             {"test_arm_should_be_zero", test_arm_should_be_zero},
 #if defined(__APPLE__) && defined(__aarch64__)
              {"test_arm_nested_calls_in_translation_hooks",
               test_arm_nested_calls_in_translation_hooks},

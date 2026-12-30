@@ -1651,7 +1651,7 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
                 case 0x1:
                     /* ....0001 0.01.... ........ ...0.... */
                     disas_a32_extract_S_xrr_shi(ctx, &u.f_s_rrr_shi, insn);
-                    switch (insn & 0x0040f000) {
+                    switch (insn & 0x00400000) { /* any Rd */
                     case 0x00000000:
                         /* ....0001 0001.... 0000.... ...0.... */
                         /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:68 */
@@ -1813,7 +1813,7 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
                 case 0x1:
                     /* ....0001 0.11.... ........ ...0.... */
                     disas_a32_extract_S_xrr_shi(ctx, &u.f_s_rrr_shi, insn);
-                    switch (insn & 0x0040f000) {
+                    switch (insn & 0x00400000) { /* any Rd */
                     case 0x00000000:
                         /* ....0001 0011.... 0000.... ...0.... */
                         /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:69 */
@@ -1847,7 +1847,7 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
             case 0x00a00000:
                 /* ....0001 1.1..... ........ ...0.... */
                 disas_a32_extract_s_rxr_shi(ctx, &u.f_s_rrr_shi, insn);
-                switch (insn & 0x004f0000) {
+                switch (insn & 0x00400000) { /* any Rn */
                 case 0x00000000:
                     /* ....0001 101.0000 ........ ...0.... */
                     /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:73 */
@@ -1896,13 +1896,9 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
                     case 0x1:
                         /* ....0001 0001.... ........ 0..1.... */
                         disas_a32_extract_S_xrr_shr(ctx, &u.f_s_rrr_shr, insn);
-                        switch ((insn >> 12) & 0xf) {
-                        case 0x0:
-                            /* ....0001 0001.... 0000.... 0..1.... */
-                            /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:100 */
-                            if (trans_TST_xrrr(ctx, &u.f_s_rrr_shr)) return true;
-                            return false;
-                        }
+                        /* ....0001 0001.... 0000.... 0..1...., any Rd */
+                        /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:100 */
+                        if (trans_TST_xrrr(ctx, &u.f_s_rrr_shr)) return true;
                         return false;
                     }
                     return false;
@@ -1956,13 +1952,9 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
                     case 0x1:
                         /* ....0001 0011.... ........ 0..1.... */
                         disas_a32_extract_S_xrr_shr(ctx, &u.f_s_rrr_shr, insn);
-                        switch ((insn >> 12) & 0xf) {
-                        case 0x0:
-                            /* ....0001 0011.... 0000.... 0..1.... */
-                            /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:101 */
-                            if (trans_TEQ_xrrr(ctx, &u.f_s_rrr_shr)) return true;
-                            return false;
-                        }
+                        /* ....0001 0011.... 0000.... 0..1...., any Rd */
+                        /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:101 */
+                        if (trans_TEQ_xrrr(ctx, &u.f_s_rrr_shr)) return true;
                         return false;
                     }
                     return false;
@@ -1975,13 +1967,9 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
                 case 0x00a00000:
                     /* ....0001 101..... ........ 0..1.... */
                     disas_a32_extract_s_rxr_shr(ctx, &u.f_s_rrr_shr, insn);
-                    switch ((insn >> 16) & 0xf) {
-                    case 0x0:
-                        /* ....0001 101.0000 ........ 0..1.... */
-                        /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:105 */
-                        if (trans_MOV_rxrr(ctx, &u.f_s_rrr_shr)) return true;
-                        return false;
-                    }
+                    /* ....0001 101.0000 ........ 0..1...., any Rn */
+                    /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:105 */
+                    if (trans_MOV_rxrr(ctx, &u.f_s_rrr_shr)) return true;
                     return false;
                 }
                 return false;
@@ -2154,13 +2142,9 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
                     case 0x1:
                         /* ....0001 0101.... ........ 0..1.... */
                         disas_a32_extract_S_xrr_shr(ctx, &u.f_s_rrr_shr, insn);
-                        switch ((insn >> 12) & 0xf) {
-                        case 0x0:
-                            /* ....0001 0101.... 0000.... 0..1.... */
-                            /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:102 */
-                            if (trans_CMP_xrrr(ctx, &u.f_s_rrr_shr)) return true;
-                            return false;
-                        }
+                        /* ....0001 0101.... 0000.... 0..1...., any Rd */
+                        /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:102 */
+                        if (trans_CMP_xrrr(ctx, &u.f_s_rrr_shr)) return true;
                         return false;
                     }
                     return false;
@@ -2203,13 +2187,9 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
                     case 0x1:
                         /* ....0001 0111.... ........ 0..1.... */
                         disas_a32_extract_S_xrr_shr(ctx, &u.f_s_rrr_shr, insn);
-                        switch ((insn >> 12) & 0xf) {
-                        case 0x0:
-                            /* ....0001 0111.... 0000.... 0..1.... */
-                            /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:103 */
-                            if (trans_CMN_xrrr(ctx, &u.f_s_rrr_shr)) return true;
-                            return false;
-                        }
+                        /* ....0001 0111.... 0000.... 0..1...., any Rd */
+                        /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:103 */
+                        if (trans_CMN_xrrr(ctx, &u.f_s_rrr_shr)) return true;
                         return false;
                     }
                     return false;
@@ -2222,13 +2202,9 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
                 case 0x00a00000:
                     /* ....0001 111..... ........ 0..1.... */
                     disas_a32_extract_s_rxr_shr(ctx, &u.f_s_rrr_shr, insn);
-                    switch ((insn >> 16) & 0xf) {
-                    case 0x0:
-                        /* ....0001 111.0000 ........ 0..1.... */
-                        /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:107 */
-                        if (trans_MVN_rxrr(ctx, &u.f_s_rrr_shr)) return true;
-                        return false;
-                    }
+                    /* ....0001 111.0000 ........ 0..1...., any Rn */
+                    /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:107 */
+                    if (trans_MVN_rxrr(ctx, &u.f_s_rrr_shr)) return true;
                     return false;
                 }
                 return false;
@@ -2433,19 +2409,15 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
             case 0x1:
                 /* ....0011 0001.... ........ ........ */
                 disas_a32_extract_S_xri_rot(ctx, &u.f_s_rri_rot, insn);
-                switch ((insn >> 12) & 0xf) {
-                case 0x0:
-                    /* ....0011 0001.... 0000.... ........ */
-                    /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:128 */
-                    if (trans_TST_xri(ctx, &u.f_s_rri_rot)) return true;
-                    return false;
-                }
+                /* ....0011 0001.... 0000.... ........, any Rd */
+                /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:128 */
+                if (trans_TST_xri(ctx, &u.f_s_rri_rot)) return true;
                 return false;
             }
             return false;
         case 0x9:
             /* ....0011 001..... ........ ........ */
-            switch (insn & 0x0010f000) {
+            switch (insn & ((insn & 0x00100000) ? 0x00100000 : 0x0010f000)) { /* any Rd with S */
             case 0x0000f000:
                 /* ....0011 0010.... 1111.... ........ */
                 if ((insn & 0x000f0000) == 0x00000000) {
@@ -2497,19 +2469,15 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
             case 0x1:
                 /* ....0011 0101.... ........ ........ */
                 disas_a32_extract_S_xri_rot(ctx, &u.f_s_rri_rot, insn);
-                switch ((insn >> 12) & 0xf) {
-                case 0x0:
-                    /* ....0011 0101.... 0000.... ........ */
-                    /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:130 */
-                    if (trans_CMP_xri(ctx, &u.f_s_rri_rot)) return true;
-                    return false;
-                }
+                /* ....0011 0101.... 0000.... ........, any Rd */
+                /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:130 */
+                if (trans_CMP_xri(ctx, &u.f_s_rri_rot)) return true;
                 return false;
             }
             return false;
         case 0xb:
             /* ....0011 011..... ........ ........ */
-            switch (insn & 0x0010f000) {
+            switch (insn & ((insn & 0x00100000) ? 0x00100000 : 0x0010f000)) { /* any Rd with S */
             case 0x0000f000:
                 /* ....0011 0110.... 1111.... ........ */
                 /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:203 */
@@ -2534,13 +2502,9 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
         case 0xd:
             /* ....0011 101..... ........ ........ */
             disas_a32_extract_s_rxi_rot(ctx, &u.f_s_rri_rot, insn);
-            switch ((insn >> 16) & 0xf) {
-            case 0x0:
-                /* ....0011 101.0000 ........ ........ */
-                /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:133 */
-                if (trans_MOV_rxi(ctx, &u.f_s_rri_rot)) return true;
-                return false;
-            }
+            /* ....0011 101.0000 ........ ........, any Rn */
+            /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:133 */
+            if (trans_MOV_rxi(ctx, &u.f_s_rri_rot)) return true;
             return false;
         case 0xe:
             /* ....0011 110..... ........ ........ */
@@ -2551,13 +2515,9 @@ static bool disas_a32(DisasContext *ctx, uint32_t insn)
         case 0xf:
             /* ....0011 111..... ........ ........ */
             disas_a32_extract_s_rxi_rot(ctx, &u.f_s_rri_rot, insn);
-            switch ((insn >> 16) & 0xf) {
-            case 0x0:
-                /* ....0011 111.0000 ........ ........ */
-                /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:135 */
-                if (trans_MVN_rxi(ctx, &u.f_s_rri_rot)) return true;
-                return false;
-            }
+            /* ....0011 111.0000 ........ ........, any Rn */
+            /* /mnt/c/Users/me/Documents/projects/unicorn2/tmp/tmp/qemu-5.0.0/target/arm/a32.decode:135 */
+            if (trans_MVN_rxi(ctx, &u.f_s_rri_rot)) return true;
             return false;
         }
         return false;
