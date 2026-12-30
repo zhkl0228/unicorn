@@ -1452,6 +1452,27 @@ static void test_arm64_fp16_undefined(void)
     }
 }
 
+static void test_arm64_sabd_overflow(void)
+{
+    uc_engine *uc;
+    uint32_t code = 0x4ea27420; // sabd v0.4s, v1.4s, v2.4s
+    int32_t a[4] = {INT32_MIN, 1, INT32_MAX, 5};
+    int32_t b[4] = {1, INT32_MIN, -1, 7};
+    uint32_t out[4];
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)&code, 4,
+                    UC_CPU_ARM64_MAX);
+    OK(uc_reg_write(uc, UC_ARM64_REG_V1, a));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V2, b));
+    OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_V0, out));
+    TEST_CHECK(out[0] == 0x80000001);
+    TEST_CHECK(out[1] == 0x80000001);
+    TEST_CHECK(out[2] == 0x80000000);
+    TEST_CHECK(out[3] == 2);
+    OK(uc_close(uc));
+}
+
 static void test_arm64_fcvtzs_half_scalar(void)
 {
     uc_engine *uc;
@@ -1507,5 +1528,6 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
 #endif
              {"test_arm64_stop_in_access", test_arm64_stop_in_access},
              {"test_arm64_fp16_undefined", test_arm64_fp16_undefined},
+             {"test_arm64_sabd_overflow", test_arm64_sabd_overflow},
              {"test_arm64_fcvtzs_half_scalar", test_arm64_fcvtzs_half_scalar},
              {NULL, NULL}};

@@ -476,6 +476,10 @@ else()
         -D_LARGEFILE_SOURCE
         -Wall
         -fPIC
+        # QEMU's configure has these: its code relies on signed numbers that
+        # wrap around, and reads objects through pointers to other types.
+        -fwrapv
+        -fno-strict-aliasing
     )
     if (ATOMIC_LINKAGE_FIX)
         add_compile_options(
