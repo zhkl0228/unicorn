@@ -1306,6 +1306,57 @@ static void test_arm_svc_exclusive(void)
     }
 }
 
+// An arm64 host has no vector of one element of 64 bits, but for scalars
+static void test_arm_neon_64(void)
+{
+    static const struct {
+        uint32_t code;
+        uint64_t d1, d2, d0;
+    } tests[] = {
+        // vshl.u64 d0, d1, d2, then the same to the right
+        {0xf3320401, 0x8000000000000011, 4, 0x110},
+        {0xf3320401, 0x8000000000000011, -4, 0x0800000000000001},
+        {0xf3320401, 0x8000000000000011, 64, 0},
+        {0xf2320401, 0x8000000000000011, -4, 0xf800000000000001}, // vshl.s64
+        {0xf2320401, 0x8000000000000011, -70, 0xffffffffffffffff},
+        // vqadd.u64, vqadd.s64, vqsub.u64, vqsub.s64 d0, d1, d2
+        {0xf3310012, 0xffffffffffffffff, 2, 0xffffffffffffffff},
+        {0xf2310012, 0x7fffffffffffffff, 2, 0x7fffffffffffffff},
+        {0xf3310212, 1, 2, 0},
+        {0xf2310212, 0x8000000000000000, 2, 0x8000000000000000},
+        // vadd.i64, vsub.i64 d0, d1, d2
+        {0xf2310802, 0xffffffffffffffff, 2, 1},
+        {0xf3310802, 1, 2, 0xffffffffffffffff},
+        // vshl.i64, vshr.u64, vshr.s64 d0, d1, #5, vsra.u64 with d0 = 0
+        {0xf2850591, 0x8000000000000011, 0, 0x220},
+        {0xf3bb0091, 0x8000000000000011, 0, 0x0400000000000000},
+        {0xf2bb0091, 0x8000000000000011, 0, 0xfc00000000000000},
+        {0xf3bb0191, 0x8000000000000011, 0, 0x0400000000000000},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        uc_engine *uc;
+        uint32_t enable = 0x40000000, access;
+        uint64_t d0 = 0;
+
+        uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM,
+                        (const char *)&tests[i].code, 4, UC_CPU_ARM_CORTEX_A15);
+        OK(uc_reg_read(uc, UC_ARM_REG_C1_C0_2, &access));
+        access |= 0xf << 20;
+        OK(uc_reg_write(uc, UC_ARM_REG_C1_C0_2, &access));
+        OK(uc_reg_write(uc, UC_ARM_REG_FPEXC, &enable));
+        OK(uc_reg_write(uc, UC_ARM_REG_D0, &d0));
+        OK(uc_reg_write(uc, UC_ARM_REG_D1, &tests[i].d1));
+        OK(uc_reg_write(uc, UC_ARM_REG_D2, &tests[i].d2));
+        OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+        OK(uc_reg_read(uc, UC_ARM_REG_D0, &d0));
+        TEST_CHECK(d0 == tests[i].d0);
+        TEST_MSG("%zu: 0x%016" PRIx64, i, d0);
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1348,4 +1399,5 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
 #endif
              {"test_arm_it_block_fault", test_arm_it_block_fault},
              {"test_arm_svc_exclusive", test_arm_svc_exclusive},
+             {"test_arm_neon_64", test_arm_neon_64},
              {NULL, NULL}};
