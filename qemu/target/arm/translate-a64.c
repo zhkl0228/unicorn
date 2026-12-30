@@ -7541,9 +7541,12 @@ static void disas_simd_across_lanes(DisasContext *s, uint32_t insn)
          */
         is_min = extract32(size, 1, 1);
         is_fp = true;
-        if (!is_u && dc_isar_feature(aa64_fp16, s)) {
+        if (extract32(size, 0, 1)) {
+            unallocated_encoding(s);
+            return;
+        } else if (!is_u && dc_isar_feature(aa64_fp16, s)) {
             size = 1;
-        } else if (!is_u || !is_q || extract32(size, 0, 1)) {
+        } else if (!is_u || !is_q) {
             unallocated_encoding(s);
             return;
         } else {
@@ -7950,7 +7953,7 @@ static void disas_simd_mod_imm(DisasContext *s, uint32_t insn)
 
     if (o2 != 0 || ((cmode == 0xf) && is_neg && !is_q)) {
         /* Check for FMOV (vector, immediate) - half-precision */
-        if (!(dc_isar_feature(aa64_fp16, s) && o2 && cmode == 0xf)) {
+        if (!(dc_isar_feature(aa64_fp16, s) && o2 && cmode == 0xf && !is_neg)) {
             unallocated_encoding(s);
             return;
         }
@@ -8118,7 +8121,7 @@ static void disas_simd_scalar_pairwise(DisasContext *s, uint32_t insn)
     case 0x2f: /* FMINP */
         /* FP op, size[0] is 32 or 64 bit*/
         if (!u) {
-            if (!dc_isar_feature(aa64_fp16, s)) {
+            if (!dc_isar_feature(aa64_fp16, s) || extract32(size, 0, 1)) {
                 unallocated_encoding(s);
                 return;
             } else {
@@ -8882,6 +8885,9 @@ static void handle_simd_shift_fpint_conv(DisasContext *s, bool is_scalar,
             read_vec_element_i32(s, tcg_op, rn, pass, size);
             fn(tcg_ctx, tcg_op, tcg_op, tcg_shift, tcg_fpstatus);
             if (is_scalar) {
+                if (size == MO_16) {
+                    tcg_gen_ext16u_i32(tcg_ctx, tcg_op, tcg_op);
+                }
                 write_fp_sreg(s, rd, tcg_op);
             } else {
                 write_vec_element_i32(s, tcg_op, rd, pass, size);
@@ -11847,10 +11853,6 @@ static void disas_simd_three_reg_same_fp16(DisasContext *s, uint32_t insn)
         return;
     }
 
-    if (!fp_access_check(s)) {
-        return;
-    }
-
     /* For these floating point ops, the U, a and opcode bits
      * together indicate the operation.
      */
@@ -11874,6 +11876,20 @@ static void disas_simd_three_reg_same_fp16(DisasContext *s, uint32_t insn)
     case 0x1e: /* FMINP */
         pairwise = true;
         break;
+    case 0x05:
+    case 0x0b:
+    case 0x0c:
+    case 0x0d:
+    case 0x11:
+    case 0x19:
+    case 0x1b:
+    case 0x1f:
+        unallocated_encoding(s);
+        return;
+    }
+
+    if (!fp_access_check(s)) {
+        return;
     }
 
     fpst = get_fpstatus_ptr(tcg_ctx, true);
@@ -12995,7 +13011,12 @@ static void disas_simd_two_reg_misc_fp16(DisasContext *s, uint32_t insn)
         handle_2misc_fcmp_zero(s, fpop, is_scalar, 0, is_q, MO_16, rn, rd);
         return;
     case 0x3d: /* FRECPE */
-    case 0x3f: /* FRECPX */
+        break;
+    case 0x3f: /* FRECPX, which is only in the scalar form */
+        if (!is_scalar) {
+            unallocated_encoding(s);
+            return;
+        }
         break;
     case 0x18: /* FRINTN */
         need_rmode = true;
@@ -13069,14 +13090,17 @@ static void disas_simd_two_reg_misc_fp16(DisasContext *s, uint32_t insn)
         break;
     case 0x2f: /* FABS */
     case 0x6f: /* FNEG */
+        only_in_vector = true;
         need_fpst = false;
         break;
     case 0x7d: /* FRSQRTE */
+        break;
     case 0x7f: /* FSQRT (vector) */
+        only_in_vector = true;
         break;
     default:
-        fprintf(stderr, "%s: insn %#04x fpop %#2x\n", __func__, insn, fpop);
-        g_assert_not_reached();
+        unallocated_encoding(s);
+        return;
     }
 
 
@@ -13086,7 +13110,7 @@ static void disas_simd_two_reg_misc_fp16(DisasContext *s, uint32_t insn)
             unallocated_encoding(s);
             return;
         }
-        /* FRINTxx is only in the vector form */
+        /* FRINTxx, FABS, FNEG and FSQRT are only in the vector form */
         if (only_in_vector) {
             unallocated_encoding(s);
             return;
@@ -13130,9 +13154,6 @@ static void disas_simd_two_reg_misc_fp16(DisasContext *s, uint32_t insn)
         case 0x7a: /* FCVTPU */
         case 0x7b: /* FCVTZU */
             gen_helper_advsimd_f16touinth(tcg_ctx, tcg_res, tcg_op, tcg_fpstatus);
-            break;
-        case 0x6f: /* FNEG */
-            tcg_gen_xori_i32(tcg_ctx, tcg_res, tcg_op, 0x8000);
             break;
         case 0x7d: /* FRSQRTE */
             gen_helper_rsqrte_f16(tcg_ctx, tcg_res, tcg_op, tcg_fpstatus);

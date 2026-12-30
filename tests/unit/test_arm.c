@@ -1357,6 +1357,54 @@ static void test_arm_neon_64(void)
     }
 }
 
+static void test_arm_neon_undefined(void)
+{
+    // vmul.f32 with bit 21 set, vqdmull with U set, sha1h with bit 6 clear
+    static const uint32_t codes[] = {0xf3210d12, 0xf3910d02, 0xf3b90282};
+    size_t i;
+
+    for (i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+        uc_engine *uc;
+        uint32_t enable = 0x40000000;
+
+        uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, (const char *)&codes[i],
+                        4, UC_CPU_ARM_MAX);
+        OK(uc_reg_write(uc, UC_ARM_REG_FPEXC, &enable));
+        uc_assert_err(UC_ERR_INSN_INVALID,
+                      uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+        OK(uc_close(uc));
+    }
+}
+
+static void test_arm_vcvt_fixed_rounding(void)
+{
+    // vcvt.f32.s32 s0, s0, #2, then vcvt.f32.u32: to nearest in each mode
+    static const uint32_t codes[] = {0xeeba0acf, 0xeebb0acf};
+    size_t i;
+
+    for (i = 0; i < 8; i++) {
+        uc_engine *uc;
+        uint32_t enable = 0x40000000, fpscr = (i >> 1) << 22, access;
+        uint32_t s0 = 0x7fffffbf, after;
+
+        uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM,
+                        (const char *)&codes[i & 1], 4, UC_CPU_ARM_CORTEX_A15);
+        OK(uc_reg_read(uc, UC_ARM_REG_C1_C0_2, &access));
+        access |= 0xf << 20;
+        OK(uc_reg_write(uc, UC_ARM_REG_C1_C0_2, &access));
+        OK(uc_reg_write(uc, UC_ARM_REG_FPEXC, &enable));
+        OK(uc_reg_write(uc, UC_ARM_REG_FPSCR, &fpscr));
+        OK(uc_reg_write(uc, UC_ARM_REG_S0, &s0));
+        OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+        OK(uc_reg_read(uc, UC_ARM_REG_S0, &s0));
+        OK(uc_reg_read(uc, UC_ARM_REG_FPSCR, &after));
+        TEST_CHECK(s0 == 0x4dffffff);
+        TEST_MSG("mode %zu: 0x%08x", i >> 1, s0);
+        TEST_CHECK((after & 0xc00000) == fpscr);
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1400,4 +1448,6 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_it_block_fault", test_arm_it_block_fault},
              {"test_arm_svc_exclusive", test_arm_svc_exclusive},
              {"test_arm_neon_64", test_arm_neon_64},
+             {"test_arm_neon_undefined", test_arm_neon_undefined},
+             {"test_arm_vcvt_fixed_rounding", test_arm_vcvt_fixed_rounding},
              {NULL, NULL}};

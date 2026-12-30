@@ -2686,6 +2686,24 @@ static bool trans_VJCVT(DisasContext *s, arg_VJCVT *a)
     return true;
 }
 
+/*
+ * A fixed point number of 32 bits becomes the nearest number of single
+ * precision, whatever rounding mode FPSCR has: the other fixed point numbers
+ * need no rounding.
+ */
+static void gen_fixed_to_single(TCGContext *tcg_ctx,
+                                void (*fn)(TCGContext *, TCGv_i32, TCGv_i32,
+                                           TCGv_i32, TCGv_ptr),
+                                TCGv_i32 vd, TCGv_i32 shift, TCGv_ptr fpst)
+{
+    TCGv_i32 rmode = tcg_const_i32(tcg_ctx, float_round_nearest_even);
+
+    gen_helper_set_rmode(tcg_ctx, rmode, rmode, fpst);
+    fn(tcg_ctx, vd, vd, shift, fpst);
+    gen_helper_set_rmode(tcg_ctx, rmode, rmode, fpst);
+    tcg_temp_free_i32(tcg_ctx, rmode);
+}
+
 static bool trans_VCVT_fix_sp(DisasContext *s, arg_VCVT_fix_sp *a)
 {
     TCGContext *tcg_ctx = s->uc->tcg_ctx;
@@ -2715,13 +2733,13 @@ static bool trans_VCVT_fix_sp(DisasContext *s, arg_VCVT_fix_sp *a)
         gen_helper_vfp_shtos(tcg_ctx, vd, vd, shift, fpst);
         break;
     case 1:
-        gen_helper_vfp_sltos(tcg_ctx, vd, vd, shift, fpst);
+        gen_fixed_to_single(tcg_ctx, gen_helper_vfp_sltos, vd, shift, fpst);
         break;
     case 2:
         gen_helper_vfp_uhtos(tcg_ctx, vd, vd, shift, fpst);
         break;
     case 3:
-        gen_helper_vfp_ultos(tcg_ctx, vd, vd, shift, fpst);
+        gen_fixed_to_single(tcg_ctx, gen_helper_vfp_ultos, vd, shift, fpst);
         break;
     case 4:
         gen_helper_vfp_toshs_round_to_zero(tcg_ctx, vd, vd, shift, fpst);

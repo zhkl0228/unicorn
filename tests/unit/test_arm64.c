@@ -1426,6 +1426,48 @@ static void test_arm64_stop_in_access(void)
     OK(uc_close(uc));
 }
 
+static void test_arm64_fp16_undefined(void)
+{
+    // three registers of the same type without an operation, fmov v4.4h with
+    // the bit that only fmov v4.2d has, two registers without an operation,
+    // the scalar forms of fabs, fneg and fsqrt that vectors have, the vector
+    // form of frecpx that scalars have, then fmaxnmv and fmaxnmp of half
+    // precision with the lower bit of the size
+    static const uint32_t codes[] = {0x0e432c44, 0x0ec31c44, 0x0ec32444,
+                                     0x0ec32c44, 0x2e430c44, 0x2ec30c44,
+                                     0x2ec31c44, 0x2ec33c44, 0x2f03fc44,
+                                     0x0e780844, 0x5ef9c844, 0x7ef9e844,
+                                     0x5ef8f844, 0x7ef8f844, 0x7ef9f844,
+                                     0x0ef9f844, 0x0e70c844, 0x5e70c844};
+    size_t i;
+
+    for (i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+        uc_engine *uc;
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM,
+                        (const char *)&codes[i], 4, UC_CPU_ARM64_MAX);
+        uc_assert_err(UC_ERR_EXCEPTION,
+                      uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+        OK(uc_close(uc));
+    }
+}
+
+static void test_arm64_fcvtzs_half_scalar(void)
+{
+    uc_engine *uc;
+    uint32_t code = 0x5f1ffc20; // fcvtzs h0, h1, #1
+    uint64_t in[2] = {0xc000, 0}, out[2] = {0, 0};
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)&code, 4,
+                    UC_CPU_ARM64_MAX);
+    OK(uc_reg_write(uc, UC_ARM64_REG_Q1, &in));
+    OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_Q0, &out));
+    TEST_CHECK(out[0] == 0xfffc && out[1] == 0);
+    TEST_MSG("0x%" PRIx64 " 0x%" PRIx64, out[1], out[0]);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1464,4 +1506,6 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
               test_arm64_hook_in_foreign_jit_runtime},
 #endif
              {"test_arm64_stop_in_access", test_arm64_stop_in_access},
+             {"test_arm64_fp16_undefined", test_arm64_fp16_undefined},
+             {"test_arm64_fcvtzs_half_scalar", test_arm64_fcvtzs_half_scalar},
              {NULL, NULL}};
