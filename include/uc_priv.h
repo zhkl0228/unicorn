@@ -483,6 +483,9 @@ struct uc_struct {
     // Unidbg: see uc_emu_interrupt
     volatile bool interrupt_request; // for the next TB, which another thread may set
     bool interrupted;                // whether the last emulation left for it
+    // Unidbg: SVE code was translated. Before that the registers of SVE only have the bits of the vector registers, which
+    // the ones that contexts copy then are
+    bool sve_used;
 };
 
 // Metadata stub for the variable-size cpu context used with uc_context_*()
@@ -492,6 +495,7 @@ struct uc_context {
     uc_arch arch;         // the arch of this context
     int snapshot_level;   // the memory snapshot level to restore
     bool ramblock_freed;  // wheter there was a some ramblock freed
+    bool sve_used;        // Unidbg: whether it has more than the vector registers
     RAMBlock *last_block; // The last element of the ramblock list
     FlatView *fv;         // The current flatview of the memory
     char data[0];         // context

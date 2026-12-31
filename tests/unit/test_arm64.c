@@ -1489,6 +1489,75 @@ static void test_arm64_fcvtzs_half_scalar(void)
     OK(uc_close(uc));
 }
 
+// Unidbg: a context has the registers of SVE from the first code on that uses them
+static void test_arm64_sve_context(void)
+{
+    const uint32_t code[] = {
+        0xd5181040, // msr cpacr_el1, x0
+        0xd5181201, // msr zcr_el1, x1
+        0xd5033fdf, // isb
+        0x2518e3e0, // ptrue p0.b
+        0x2538c020, // mov z0.b, #1
+        0x2538c040, // mov z0.b, #2
+        0x04012001, // uaddv d1, p0, z0.b
+    };
+    const uint64_t vectors = 0x4d5e6f708192a3b4, x0 = 0x330000, x1 = 1;
+    uint64_t q0[2] = {vectors, ~vectors}, d1 = 0;
+    uc_arm64_cp_reg cptr_el3 = {1, 1, 3, 6, 2, 1 << 8}; // EZ
+    uc_arm64_cp_reg zcr_el3 = {1, 2, 3, 6, 0, 1};
+    uc_arm64_cp_reg zcr_el2 = {1, 2, 3, 4, 0, 1};
+    uc_context *before, *ones;
+    uc_engine *uc, *other;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                    sizeof(code), UC_CPU_ARM64_MAX);
+    uc_common_setup(&other, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                    sizeof(code), UC_CPU_ARM64_MAX);
+    OK(uc_reg_write(uc, UC_ARM64_REG_CP_REG, &cptr_el3));
+    OK(uc_reg_write(uc, UC_ARM64_REG_CP_REG, &zcr_el3));
+    OK(uc_reg_write(uc, UC_ARM64_REG_CP_REG, &zcr_el2));
+    OK(uc_context_alloc(uc, &before));
+    OK(uc_context_alloc(uc, &ones));
+    OK(uc_reg_write(uc, UC_ARM64_REG_Q0, q0));
+    OK(uc_context_save(uc, before));
+
+    // vectors of 32 bytes
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+    OK(uc_emu_start(uc, code_start, code_start + 20, 0, 0));
+    OK(uc_context_save(uc, ones));
+    OK(uc_emu_start(uc, code_start + 20, code_start + 28, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_D1, &d1));
+    TEST_CHECK(d1 == 64);
+    OK(uc_context_restore(uc, ones));
+    OK(uc_emu_start(uc, code_start + 24, code_start + 28, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_D1, &d1));
+    TEST_CHECK(d1 == 32);
+
+    // of an engine that has not run such code
+    OK(uc_context_restore(other, ones));
+    OK(uc_emu_start(other, code_start + 24, code_start + 28, 0, 0));
+    OK(uc_reg_read(other, UC_ARM64_REG_D1, &d1));
+    TEST_CHECK(d1 == 32);
+
+    // and what was saved before that code ran, whose sum is that of the vector register
+    OK(uc_context_restore(uc, before));
+    q0[0] = q0[1] = 0;
+    OK(uc_reg_read(uc, UC_ARM64_REG_Q0, q0));
+    TEST_CHECK(q0[0] == vectors && q0[1] == ~vectors);
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+    OK(uc_emu_start(uc, code_start, code_start + 16, 0, 0));
+    OK(uc_emu_start(uc, code_start + 24, code_start + 28, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_D1, &d1));
+    TEST_CHECK(d1 == 8 * 0xff);
+
+    OK(uc_context_free(before));
+    OK(uc_context_free(ones));
+    OK(uc_close(uc));
+    OK(uc_close(other));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1530,4 +1599,5 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_fp16_undefined", test_arm64_fp16_undefined},
              {"test_arm64_sabd_overflow", test_arm64_sabd_overflow},
              {"test_arm64_fcvtzs_half_scalar", test_arm64_fcvtzs_half_scalar},
+             {"test_arm64_sve_context", test_arm64_sve_context},
              {NULL, NULL}};

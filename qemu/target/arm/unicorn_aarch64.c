@@ -440,6 +440,39 @@ static int arm64_cpus_init(struct uc_struct *uc, const char *cpu_model)
     return 0;
 }
 
+/* Unidbg: copies the registers. Those of SVE are most of their size, and most of that is 0 unless SVE is used */
+static void copy_env(char *to, const char *from, size_t size, bool sve)
+{
+    const size_t start = offsetof(CPUARMState, vfp.zregs);
+    const size_t end = start + sizeof(((CPUARMState *)0)->vfp.zregs);
+
+    if (sve) {
+        memcpy(to, from, size);
+        return;
+    }
+    memcpy(to, from, start);
+    for (size_t offset = start; offset < end; offset += sizeof(ARMVectorReg)) {
+        memcpy(to + offset, from + offset, 16);
+    }
+    memcpy(to + end, from + end, size - end);
+}
+
+static uc_err arm64_context_save(struct uc_struct *uc, uc_context *context)
+{
+    context->sve_used = uc->sve_used;
+    copy_env(context->data, uc->cpu->env_ptr, context->context_size,
+             uc->sve_used);
+    return UC_ERR_OK;
+}
+
+static uc_err arm64_context_restore(struct uc_struct *uc, uc_context *context)
+{
+    uc->sve_used |= context->sve_used; /* it may be one of another engine */
+    copy_env(uc->cpu->env_ptr, context->data, context->context_size,
+             uc->sve_used);
+    return UC_ERR_OK;
+}
+
 DEFAULT_VISIBILITY
 void uc_init(struct uc_struct *uc)
 {
@@ -451,5 +484,7 @@ void uc_init(struct uc_struct *uc)
     uc->release = arm64_release;
     uc->cpus_init = arm64_cpus_init;
     uc->cpu_context_size = offsetof(CPUARMState, cpu_watchpoint);
+    uc->context_save = arm64_context_save;
+    uc->context_restore = arm64_context_restore;
     uc_common_init(uc);
 }

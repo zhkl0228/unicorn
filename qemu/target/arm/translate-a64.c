@@ -1178,6 +1178,7 @@ bool sve_access_check(DisasContext *s)
                            s->sve_excp_el);
         return false;
     }
+    s->uc->sve_used = true;
     return fp_access_check(s);
 }
 
