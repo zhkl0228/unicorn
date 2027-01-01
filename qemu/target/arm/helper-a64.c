@@ -26,6 +26,7 @@
 #include "qemu/bitops.h"
 #include "internals.h"
 #include "qemu/crc32c.h"
+#include "crc32-host.h"
 #include "exec/exec-all.h"
 #include "exec/cpu_ldst.h"
 #include "qemu/int128.h"
@@ -524,6 +525,10 @@ uint64_t HELPER(crc32_64)(uint64_t acc, uint64_t val, uint32_t bytes)
 {
     uint8_t buf[8];
 
+    if (host_has_crc32(false)) {
+        return host_crc32(acc, val, bytes, false);
+    }
+
     stq_le_p(buf, val);
 
     return crc32(acc ^ 0xffffffff, buf, bytes) ^ 0xffffffff;
@@ -532,6 +537,10 @@ uint64_t HELPER(crc32_64)(uint64_t acc, uint64_t val, uint32_t bytes)
 uint64_t HELPER(crc32c_64)(uint64_t acc, uint64_t val, uint32_t bytes)
 {
     uint8_t buf[8];
+
+    if (host_has_crc32(true)) {
+        return host_crc32(acc, val, bytes, true);
+    }
 
     stq_le_p(buf, val);
 

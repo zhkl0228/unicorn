@@ -1807,6 +1807,39 @@ static void test_arm64_branch_targets(void)
     }
 }
 
+static void test_arm64_crc32(void)
+{
+    const uint32_t code[] = {
+        0x9ac24c00, // crc32x w0, w0, x2
+        0x1ac34000, // crc32b w0, w0, w3
+        0x9ac25c21, // crc32cx w1, w1, x2
+        0x1ac35021, // crc32cb w1, w1, w3
+        0x1ac24884, // crc32w w4, w4, w2
+        0x1ac54484, // crc32h w4, w4, w5
+        0x1ac64084, // crc32b w4, w4, w6
+    };
+    uc_engine *uc;
+    // "12345678", "9", "56" and "7"
+    uint64_t x0 = 0xffffffff, x1 = 0xffffffff, x2 = 0x3837363534333231, x3 = 0x39, x4 = 0xffffffff, x5 = 0x3635, x6 = 0x37;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code, sizeof(code), UC_CPU_ARM64_A72);
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X2, &x2));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X3, &x3));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X4, &x4));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X5, &x5));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X6, &x6));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X1, &x1));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X4, &x4));
+    TEST_CHECK(x0 == (0xcbf43926 ^ 0xffffffff)); // the check values of both, for "123456789"
+    TEST_CHECK(x1 == (0xe3069283 ^ 0xffffffff));
+    TEST_CHECK(x4 == (0x5003699f ^ 0xffffffff)); // "1234567"
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1854,4 +1887,5 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
               test_arm64_dc_zva_on_written_page},
              {"test_arm64_neon_cmp0_pairwise", test_arm64_neon_cmp0_pairwise},
              {"test_arm64_branch_targets", test_arm64_branch_targets},
+             {"test_arm64_crc32", test_arm64_crc32},
              {NULL, NULL}};

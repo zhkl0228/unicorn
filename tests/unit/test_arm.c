@@ -1495,6 +1495,33 @@ static void test_arm_branch_targets(void)
     OK(uc_close(uc));
 }
 
+static void test_arm_crc32(void)
+{
+    const uint32_t code[] = {
+        0xe1400042, // crc32w r0, r0, r2
+        0xe1400043, // crc32w r0, r0, r3
+        0xe1000044, // crc32b r0, r0, r4
+        0xe1411242, // crc32cw r1, r1, r2
+        0xe1411243, // crc32cw r1, r1, r3
+        0xe1011244, // crc32cb r1, r1, r4
+    };
+    uint32_t r0 = 0xffffffff, r1 = 0xffffffff, r2 = 0x34333231, r3 = 0x38373635, r4 = 0x39; // "123456789"
+    uc_engine *uc;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, (const char *)code, sizeof(code), UC_CPU_ARM_MAX);
+    OK(uc_reg_write(uc, UC_ARM_REG_R0, &r0));
+    OK(uc_reg_write(uc, UC_ARM_REG_R1, &r1));
+    OK(uc_reg_write(uc, UC_ARM_REG_R2, &r2));
+    OK(uc_reg_write(uc, UC_ARM_REG_R3, &r3));
+    OK(uc_reg_write(uc, UC_ARM_REG_R4, &r4));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R0, &r0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R1, &r1));
+    TEST_CHECK(~r0 == 0xcbf43926);
+    TEST_CHECK(~r1 == 0xe3069283);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1542,4 +1569,5 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_vcvt_fixed_rounding", test_arm_vcvt_fixed_rounding},
              {"test_arm_neon_cmp0", test_arm_neon_cmp0},
              {"test_arm_branch_targets", test_arm_branch_targets},
+             {"test_arm_crc32", test_arm_crc32},
              {NULL, NULL}};

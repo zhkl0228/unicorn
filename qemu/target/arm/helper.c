@@ -14,6 +14,7 @@
 #include "qemu/host-utils.h"
 #include "qemu/bitops.h"
 #include "qemu/crc32c.h"
+#include "crc32-host.h"
 #include "exec/exec-all.h"
 #include "accel/tcg/translate-all.h"
 #include "sysemu/cpus.h"
@@ -11481,6 +11482,10 @@ uint32_t HELPER(crc32)(uint32_t acc, uint32_t val, uint32_t bytes)
 {
     uint8_t buf[4];
 
+    if (host_has_crc32(false)) {
+        return host_crc32(acc, val, bytes, false);
+    }
+
     stl_le_p(buf, val);
 
     return crc32(acc ^ 0xffffffff, buf, bytes) ^ 0xffffffff;
@@ -11489,6 +11494,10 @@ uint32_t HELPER(crc32)(uint32_t acc, uint32_t val, uint32_t bytes)
 uint32_t HELPER(crc32c)(uint32_t acc, uint32_t val, uint32_t bytes)
 {
     uint8_t buf[4];
+
+    if (host_has_crc32(true)) {
+        return host_crc32(acc, val, bytes, true);
+    }
 
     stl_le_p(buf, val);
 
