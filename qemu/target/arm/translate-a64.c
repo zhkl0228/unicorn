@@ -693,8 +693,14 @@ static void gen_gvec_op3_fpst(DisasContext *s, bool is_q, int rd, int rn,
  */
 static inline void gen_set_NZ64(TCGContext *tcg_ctx, TCGv_i64 result)
 {
-    tcg_gen_extr_i64_i32(tcg_ctx, tcg_ctx->cpu_ZF, tcg_ctx->cpu_NF, result);
-    tcg_gen_or_i32(tcg_ctx, tcg_ctx->cpu_ZF, tcg_ctx->cpu_ZF, tcg_ctx->cpu_NF);
+    // Unidbg: in this order the stores of both come one after the other
+    TCGv_i32 high = tcg_temp_new_i32(tcg_ctx);
+
+    tcg_gen_extrh_i64_i32(tcg_ctx, high, result);
+    tcg_gen_extrl_i64_i32(tcg_ctx, tcg_ctx->cpu_ZF, result);
+    tcg_gen_or_i32(tcg_ctx, tcg_ctx->cpu_ZF, tcg_ctx->cpu_ZF, high);
+    tcg_gen_mov_i32(tcg_ctx, tcg_ctx->cpu_NF, high);
+    tcg_temp_free_i32(tcg_ctx, high);
 }
 
 /* Set NZCV as for a logical operation: NZ as per result, CV cleared. */

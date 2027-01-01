@@ -3835,6 +3835,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb)
     s->pool_labels = NULL;
 #endif
     s->check_exit_branch = NULL;
+    s->code_target = s->code_ptr;
 
 #ifndef NDEBUG
     if (is_log_level_active(CPU_LOG_TB_IN_ASM)) {
@@ -3883,6 +3884,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb)
         case INDEX_op_set_label:
             tcg_reg_alloc_bb_end(s, s->reserved_regs);
             tcg_out_label(s, arg_label(op->args[0]), s->code_ptr);
+            s->code_target = s->code_ptr;
             break;
         case INDEX_op_call:
             tcg_reg_alloc_call(s, op);

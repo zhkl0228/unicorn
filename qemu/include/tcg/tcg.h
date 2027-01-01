@@ -707,6 +707,9 @@ struct TCGContext {
     /* Unidbg: the branch of INDEX_op_check_exit to its slow path, which comes after the code of the block */
     void *check_exit_branch;
 
+    /* Unidbg: the last place in the code of the block that something jumps to: what is before it stays as it is */
+    tcg_insn_unit *code_target;
+
     TCGv_i32 delay_slot_flag;
 
     TCGTempSet free_temps[TCG_TYPE_COUNT * 2];

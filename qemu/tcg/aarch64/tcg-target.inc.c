@@ -1127,6 +1127,42 @@ static void tcg_out_movi(TCGContext *s, TCGType type, TCGReg rd,
 /* Define something more legible for general use.  */
 #define tcg_out_ldst_r  tcg_out_insn_3310
 
+/* Unidbg: one instruction for an access to CPUArchState and the one right before it, when they are neighbours, as many
+   registers and flags of a guest are */
+static bool tcg_out_ldst_pair(TCGContext *s, AArch64Insn insn, TCGReg rd, uintptr_t scaled_uimm, int lgsize)
+{
+    bool load = insn == I3312_LDRW || insn == I3312_LDRX;
+    uint32_t last, same = insn | I3312_TO_I3313 | TCG_AREG0 << 5; /* the constants are not of 32 bits */
+    uintptr_t last_uimm;
+    TCGReg last_rd;
+
+    if ((!load && insn != I3312_STRW && insn != I3312_STRX) || s->code_ptr == s->code_target) {
+        return false;
+    }
+    last = s->code_ptr[-1];
+    last_uimm = extract32(last, 10, 12);
+    last_rd = extract32(last, 0, 5);
+    if ((last & ~0x3ffc1fu) != same || (load && last_rd == rd)) {
+        return false;
+    }
+    if (last_uimm == scaled_uimm + 1) {
+        TCGReg first = rd;
+
+        rd = last_rd;
+        last_rd = first;
+        last_uimm = scaled_uimm;
+    } else if (scaled_uimm != last_uimm + 1) {
+        return false;
+    }
+    if (last_uimm > 63) {
+        return false;
+    }
+    /* With the offset as it is, the pair has neither pre- nor post-index */
+    s->code_ptr[-1] = (load ? I3314_LDP : I3314_STP) | 1u << 24 | (lgsize == 3 ? 1u << 31 : 0) | last_uimm << 15 | rd << 10 |
+                      TCG_AREG0 << 5 | last_rd;
+    return true;
+}
+
 static void tcg_out_ldst(TCGContext *s, AArch64Insn insn, TCGReg rd,
                          TCGReg rn, intptr_t offset, int lgsize)
 {
@@ -1135,6 +1171,9 @@ static void tcg_out_ldst(TCGContext *s, AArch64Insn insn, TCGReg rd,
     if (offset >= 0 && !(offset & ((1 << lgsize) - 1))) {
         uintptr_t scaled_uimm = offset >> lgsize;
         if (scaled_uimm <= 0xfff) {
+            if (rn == TCG_AREG0 && tcg_out_ldst_pair(s, insn, rd, scaled_uimm, lgsize)) {
+                return;
+            }
             tcg_out_insn_3313(s, insn, rd, rn, scaled_uimm);
             return;
         }
