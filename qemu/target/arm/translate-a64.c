@@ -158,6 +158,7 @@ static void set_btype(DisasContext *s, int val)
     tcg_gen_st_i32(tcg_ctx, tcg_val, tcg_ctx->cpu_env, offsetof(CPUARMState, btype));
     tcg_temp_free_i32(tcg_ctx, tcg_val);
     s->btype = -1;
+    s->branch_btype = val;
 }
 
 void gen_a64_set_pc_im(TCGContext *tcg_ctx, uint64_t val)
@@ -334,6 +335,17 @@ static inline bool use_goto_tb(DisasContext *s, int n, uint64_t dest)
     return true;
 }
 
+static void gen_goto_ptr(DisasContext *s)
+{
+    TCGContext *tcg_ctx = s->uc->tcg_ctx;
+    /* Unidbg: the type of the branch is not in hflags, see arm_get_tb_cpu_state */
+    bool has_type = dc_isar_feature(aa64_bti, s) && s->btype == -1;
+    TCGv_i64 flags = tcg_const_i64(tcg_ctx, has_type ? s->branch_btype << R_TBFLAG_A64_BTYPE_SHIFT : 0);
+
+    tcg_gen_goto_target(tcg_ctx, tcg_ctx->cpu_pc_arm64, flags);
+    tcg_temp_free_i64(tcg_ctx, flags);
+}
+
 static inline void gen_goto_tb(DisasContext *s, int n, uint64_t dest)
 {
     TCGContext *tcg_ctx = s->uc->tcg_ctx;
@@ -352,7 +364,7 @@ static inline void gen_goto_tb(DisasContext *s, int n, uint64_t dest)
         } else if (s->base.singlestep_enabled) {
             gen_exception_internal(tcg_ctx, EXCP_DEBUG);
         } else {
-            tcg_gen_lookup_and_goto_ptr(tcg_ctx);
+            gen_goto_ptr(s);
             s->base.is_jmp = DISAS_NORETURN;
         }
     }
@@ -14820,7 +14832,7 @@ static void aarch64_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
             tcg_gen_exit_tb(tcg_ctx, NULL, 0);
             break;
         case DISAS_JUMP:
-            tcg_gen_lookup_and_goto_ptr(tcg_ctx);
+            gen_goto_ptr(dc);
             break;
         case DISAS_NORETURN:
         case DISAS_SWI:

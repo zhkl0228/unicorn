@@ -152,11 +152,21 @@ void *HELPER(lookup_tb_ptr)(CPUArchState *env)
     target_ulong cs_base, pc;
     uint32_t flags;
     struct uc_struct *uc = (struct uc_struct *)cpu->uc;
+#ifdef TARGET_ARM
+    BranchTarget *target;
+#endif
 
     tb = tb_lookup__cpu_state(cpu, &pc, &cs_base, &flags, curr_cflags());
     if (tb == NULL) {
         return uc->tcg_ctx->code_gen_epilogue;
     }
+#ifdef TARGET_ARM
+    target = &cpu->branch_targets[branch_target_index(pc)];
+    target->pc = pc;
+    target->code = tb->tc.ptr;
+    target->flags = flags;
+    cpu->has_branch_targets = true;
+#endif
     return tb->tc.ptr;
 }
 

@@ -193,6 +193,9 @@ typedef uint64_t TCGRegSet;
 #else
 #define TCG_TARGET_MAYBE_vec            1
 #endif
+#ifndef TCG_TARGET_HAS_goto_target
+#define TCG_TARGET_HAS_goto_target      0
+#endif
 #ifndef TCG_TARGET_HAS_v64
 #define TCG_TARGET_HAS_v64              0
 #endif
@@ -648,6 +651,7 @@ struct TCGContext {
        extension that allows arithmetic on void*.  */
     void *code_gen_prologue;
     void *code_gen_epilogue;
+    void *code_gen_goto_target; /* Unidbg: see tcg_gen_goto_target */
     void *code_gen_buffer;
     void *initial_buffer;
     size_t initial_buffer_size;

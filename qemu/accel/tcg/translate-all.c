@@ -1538,6 +1538,7 @@ static void do_tb_phys_invalidate(TCGContext *tcg_ctx, TranslationBlock *tb, boo
     uint32_t h;
     tb_page_addr_t phys_pc;
     bool code_gen_locked;
+    BranchTarget *target;
     int n;
 
     assert_memory_lock();
@@ -1581,6 +1582,10 @@ static void do_tb_phys_invalidate(TCGContext *tcg_ctx, TranslationBlock *tb, boo
     h = tb_jmp_cache_hash_func(uc, tb->pc);
     if (cpu->tb_jmp_cache[h] == tb) {
         cpu->tb_jmp_cache[h] = NULL;
+    }
+    target = &cpu->branch_targets[branch_target_index(tb->pc)];
+    if (target->code == tb->tc.ptr) {
+        memset(target, BRANCH_TARGET_NONE, sizeof(*target));
     }
 
     /* suppress this TB from the two jump lists */
@@ -2212,6 +2217,7 @@ void tb_flush_jmp_cache(CPUState *cpu, target_ulong addr)
        overlap the flushed page.  */
     tb_jmp_cache_clear_page(cpu, addr - TARGET_PAGE_SIZE);
     tb_jmp_cache_clear_page(cpu, addr);
+    cpu_branch_targets_clear(cpu);
 }
 
 /* This is a wrapper for common code that can not use CONFIG_SOFTMMU */

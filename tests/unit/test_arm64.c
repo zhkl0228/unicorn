@@ -1741,6 +1741,72 @@ static void test_arm64_neon_cmp0_pairwise(void)
     OK(uc_close(uc));
 }
 
+/* Unidbg: indirect branches find the translations of their targets in a table, two of these have the same entry */
+static void test_arm64_branch_targets_run(uc_engine *uc, const uint64_t *targets, uint64_t sum)
+{
+    uint64_t x2 = 0;
+
+    for (int i = 0; i < 3; i++) {
+        OK(uc_reg_write(uc, UC_ARM64_REG_X4 + i, &targets[i]));
+    }
+    OK(uc_reg_write(uc, UC_ARM64_REG_X2, &x2));
+    OK(uc_emu_start(uc, code_start, code_start + 0x18, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X2, &x2));
+    TEST_CHECK(x2 == 20 * sum);
+    TEST_MSG("0x%" PRIx64 " != 20 * 0x%" PRIx64, x2, sum);
+}
+
+static void test_arm64_branch_targets(void)
+{
+    const uint32_t code[] = {
+        0xd2800283, // mov x3, #20
+        0xd63f0080, // blr x4
+        0xd63f00a0, // blr x5
+        0xd63f00c0, // blr x6
+        0xf1000463, // subs x3, x3, #1
+        0x54ffff81, // b.ne #-16
+    };
+    const uint32_t add_1[] = {0x91000442, 0xd65f03c0};     // add x2, x2, #1; ret
+    const uint32_t add_2[] = {0x91000842, 0xd65f03c0};     // add x2, x2, #2; ret
+    const uint32_t add_0x10[] = {0x91004042, 0xd65f03c0};  // add x2, x2, #0x10; ret
+    const uint32_t add_0x100[] = {0x91040042, 0xd65f03c0}; // add x2, x2, #0x100; ret
+    const uint64_t targets[] = {0x10000, 0x12000, 0x10100};
+    const int models[] = {UC_CPU_ARM64_A72, UC_CPU_ARM64_MAX};
+
+    for (int i = 0; i < 2; i++) {
+        uc_engine *uc;
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code, sizeof(code), models[i]);
+        OK(uc_mem_map(uc, 0x10000, 0x3000, UC_PROT_ALL));
+        OK(uc_mem_write(uc, targets[0], add_1, sizeof(add_1)));
+        OK(uc_mem_write(uc, targets[1], add_0x10, sizeof(add_0x10)));
+        OK(uc_mem_write(uc, targets[2], add_0x100, sizeof(add_0x100)));
+        test_arm64_branch_targets_run(uc, targets, 0x111);
+
+        // the code of one changes
+        OK(uc_mem_write(uc, targets[0], add_2, sizeof(add_2)));
+        OK(uc_ctl_remove_cache(uc, targets[0], targets[0] + sizeof(add_2)));
+        test_arm64_branch_targets_run(uc, targets, 0x112);
+
+        // other memory is where one was
+        OK(uc_mem_unmap(uc, 0x12000, 0x1000));
+        OK(uc_mem_map(uc, 0x12000, 0x1000, UC_PROT_ALL));
+        OK(uc_mem_write(uc, targets[1], add_1, sizeof(add_1)));
+        test_arm64_branch_targets_run(uc, targets, 0x103);
+
+        // and all are gone
+        OK(uc_ctl_flush_tb(uc));
+        OK(uc_mem_write(uc, targets[2], add_0x10, sizeof(add_0x10)));
+        test_arm64_branch_targets_run(uc, targets, 0x13);
+
+        // nothing is at 0, and no entry without a target is taken for it
+        uint64_t zero = 0;
+        OK(uc_reg_write(uc, UC_ARM64_REG_X4, &zero));
+        uc_assert_err(UC_ERR_FETCH_UNMAPPED, uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1787,4 +1853,5 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_dc_zva_on_written_page",
               test_arm64_dc_zva_on_written_page},
              {"test_arm64_neon_cmp0_pairwise", test_arm64_neon_cmp0_pairwise},
+             {"test_arm64_branch_targets", test_arm64_branch_targets},
              {NULL, NULL}};

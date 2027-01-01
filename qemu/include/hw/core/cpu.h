@@ -173,6 +173,33 @@ struct CPUWatchpoint {
 #define TB_JMP_CACHE_BITS 12
 #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
 
+/*
+ * Unidbg: where the translation for the target of an indirect branch is, and
+ * the flags that it is for. The translated code looks at it without a call.
+ */
+typedef struct BranchTarget {
+    uint64_t pc;
+    union {
+        const void *code;
+        uint64_t code_space;
+    };
+    uint32_t flags;
+    uint32_t unused[3];
+} BranchTarget;
+
+#define BRANCH_TARGET_SHIFT 5
+#define BRANCH_TARGET_BITS 12
+#define BRANCH_TARGETS (1 << BRANCH_TARGET_BITS)
+
+/* No PC and flags are equal to this */
+#define BRANCH_TARGET_NONE 0xff
+
+/* Instructions are at even addresses */
+static inline unsigned int branch_target_index(uint64_t pc)
+{
+    return (pc >> 1) & (BRANCH_TARGETS - 1);
+}
+
 /* work queue */
 
 /* The union type allows passing of 64 bit target pointers on 32 bit
@@ -285,6 +312,10 @@ struct CPUState {
     /* Accessed in parallel; all accesses must be atomic */
     struct TranslationBlock *tb_jmp_cache[TB_JMP_CACHE_SIZE];
 
+    /* Unidbg: has nothing that tb_jmp_cache could not have */
+    BranchTarget branch_targets[BRANCH_TARGETS];
+    bool has_branch_targets;
+
     QTAILQ_ENTRY(CPUState) node;
 
     /* ice debug support */
@@ -325,9 +356,19 @@ struct CPUState {
 #define CPU_CLASS(class) ((CPUClass *)class)
 #define CPU_GET_CLASS(obj) (((CPUState *)obj)->cc)
 
+static inline void cpu_branch_targets_clear(CPUState *cpu)
+{
+    if (cpu->has_branch_targets) {
+        memset(cpu->branch_targets, BRANCH_TARGET_NONE, sizeof(cpu->branch_targets));
+        cpu->has_branch_targets = false;
+    }
+}
+
 static inline void cpu_tb_jmp_cache_clear(CPUState *cpu)
 {
     unsigned int i;
+
+    cpu_branch_targets_clear(cpu);
 
     for (i = 0; i < TB_JMP_CACHE_SIZE; i++) {
         cpu->tb_jmp_cache[i] = NULL;

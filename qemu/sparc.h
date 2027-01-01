@@ -593,6 +593,7 @@
 #define tcg_gen_exit_tb tcg_gen_exit_tb_sparc
 #define tcg_gen_goto_tb tcg_gen_goto_tb_sparc
 #define tcg_gen_lookup_and_goto_ptr tcg_gen_lookup_and_goto_ptr_sparc
+#define tcg_gen_goto_target tcg_gen_goto_target_sparc
 #define check_exit_request check_exit_request_sparc
 #define tcg_gen_qemu_ld_i32 tcg_gen_qemu_ld_i32_sparc
 #define tcg_gen_qemu_st_i32 tcg_gen_qemu_st_i32_sparc

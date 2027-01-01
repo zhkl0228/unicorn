@@ -384,6 +384,8 @@ static inline void cpu_set_cpustate_pointers(ArchCPU *cpu)
 {
     cpu->parent_obj.env_ptr = &cpu->env;
     cpu->parent_obj.icount_decr_ptr = &cpu->neg.icount_decr;
+    cpu->neg.branch_targets = cpu->parent_obj.branch_targets;
+    memset(cpu->neg.branch_targets, BRANCH_TARGET_NONE, sizeof(cpu->parent_obj.branch_targets));
 }
 
 /**

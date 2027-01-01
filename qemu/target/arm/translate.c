@@ -2714,9 +2714,27 @@ static inline bool use_goto_tb(DisasContext *s, target_ulong dest)
            ((s->base.pc_next - 1) & TARGET_PAGE_MASK) == (dest & TARGET_PAGE_MASK);
 }
 
-static void gen_goto_ptr(TCGContext *tcg_ctx)
+static void gen_goto_ptr(DisasContext *s)
 {
-    tcg_gen_lookup_and_goto_ptr(tcg_ctx);
+    TCGContext *tcg_ctx = s->uc->tcg_ctx;
+    TCGv_i64 pc, flags;
+
+    if (arm_dc_feature(s, ARM_FEATURE_M) || arm_dc_feature(s, ARM_FEATURE_XSCALE) || s->condexec_mask) {
+        tcg_gen_lookup_and_goto_ptr(tcg_ctx);
+        return;
+    }
+
+    /* Unidbg: what is not in hflags. What writes one of the last three ends the block, so they are as at its begin. */
+    pc = tcg_temp_new_i64(tcg_ctx);
+    flags = tcg_temp_new_i64(tcg_ctx);
+    tcg_gen_extu_i32_i64(tcg_ctx, pc, tcg_ctx->cpu_R[15]);
+    tcg_gen_ld32u_i64(tcg_ctx, flags, tcg_ctx->cpu_env, offsetof(CPUARMState, thumb));
+    tcg_gen_shli_i64(tcg_ctx, flags, flags, R_TBFLAG_AM32_THUMB_SHIFT);
+    tcg_gen_ori_i64(tcg_ctx, flags, flags, s->base.tb->flags &
+                    (R_TBFLAG_A32_VECLEN_MASK | R_TBFLAG_A32_VECSTRIDE_MASK | R_TBFLAG_A32_VFPEN_MASK));
+    tcg_gen_goto_target(tcg_ctx, pc, flags);
+    tcg_temp_free_i64(tcg_ctx, pc);
+    tcg_temp_free_i64(tcg_ctx, flags);
 }
 
 /* This will end the TB but doesn't guarantee we'll return to
@@ -2732,7 +2750,7 @@ static void gen_goto_tb(DisasContext *s, int n, target_ulong dest)
         tcg_gen_exit_tb(tcg_ctx, s->base.tb, n);
     } else {
         gen_set_pc_im(s, dest);
-        gen_goto_ptr(tcg_ctx);
+        gen_goto_ptr(s);
     }
     s->base.is_jmp = DISAS_NORETURN;
 }
@@ -11736,7 +11754,7 @@ static void arm_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
             gen_goto_tb(dc, 1, dc->base.pc_next);
             break;
         case DISAS_JUMP:
-            gen_goto_ptr(tcg_ctx);
+            gen_goto_ptr(dc);
             break;
         case DISAS_UPDATE:
             gen_set_pc_im(dc, dc->base.pc_next);

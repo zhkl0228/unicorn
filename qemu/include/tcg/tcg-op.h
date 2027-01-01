@@ -898,6 +898,18 @@ void tcg_gen_goto_tb(TCGContext *tcg_ctx, unsigned idx);
  */
 void tcg_gen_lookup_and_goto_ptr(TCGContext *tcg_ctx);
 
+/**
+ * tcg_gen_goto_target() - jump to the TB for the PC and the flags of the state
+ * @pc: the PC, which the state has too
+ * @flags: those flags of the state that are not in hflags, see
+ *         cpu_get_tb_cpu_state
+ *
+ * Unidbg: as tcg_gen_lookup_and_goto_ptr(), but code behind the prologue looks
+ * among the targets of earlier branches, and calls the helper only for a PC
+ * that is not there.
+ */
+void tcg_gen_goto_target(TCGContext *tcg_ctx, TCGv_i64 pc, TCGv_i64 flags);
+
 #if TARGET_LONG_BITS == 32
 #define tcg_temp_new tcg_temp_new_i32
 #define tcg_global_reg_new tcg_global_reg_new_i32

@@ -131,6 +131,14 @@ static const char *target_parse_constraint(TCGArgConstraint *ct,
         ct->ct |= TCG_CT_REG;
         ct->u.regs |= 0xffffffffu;
         break;
+    case 'P': /* goto_target, the PC */
+        ct->ct |= TCG_CT_REG;
+        tcg_regset_set_reg(ct->u.regs, TCG_REG_X1);
+        break;
+    case 'F': /* goto_target, the flags */
+        ct->ct |= TCG_CT_REG;
+        tcg_regset_set_reg(ct->u.regs, TCG_REG_X2);
+        break;
     case 'w': /* advsimd registers */
         ct->ct |= TCG_CT_REG;
         ct->u.regs |= 0xffffffff00000000ull;
@@ -1937,6 +1945,9 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
     case INDEX_op_goto_ptr:
         tcg_out_insn(s, 3207, BR, a0);
         break;
+    case INDEX_op_goto_target:
+        tcg_out_goto_long(s, s->code_gen_goto_target);
+        break;
 
     case INDEX_op_br:
         tcg_out_goto_label(s, arg_label(a0));
@@ -2576,6 +2587,7 @@ void tcg_expand_vec_op(TCGContext *tcg_ctx, TCGOpcode opc, TCGType type, unsigne
 static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
 {
     static const TCGTargetOpDef r = { .args_ct_str = { "r" } };
+    static const TCGTargetOpDef P_F = { .args_ct_str = { "P", "F" } };
     static const TCGTargetOpDef r_r = { .args_ct_str = { "r", "r" } };
     static const TCGTargetOpDef w_w = { .args_ct_str = { "w", "w" } };
     static const TCGTargetOpDef w_r = { .args_ct_str = { "w", "r" } };
@@ -2608,6 +2620,8 @@ static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
     switch (op) {
     case INDEX_op_goto_ptr:
         return &r;
+    case INDEX_op_goto_target:
+        return &P_F;
 
     case INDEX_op_ld8u_i32:
     case INDEX_op_ld8s_i32:
@@ -2838,6 +2852,35 @@ QEMU_BUILD_BUG_ON(FRAME_SIZE >= (1 << 14));
 /* We're expecting to use a single ADDI insn.  */
 QEMU_BUILD_BUG_ON(FRAME_SIZE - PUSH_SIZE > 0xfff);
 
+#if TCG_TARGET_HAS_goto_target
+/* Unidbg: see tcg_gen_goto_target. X1 is the PC, and X2 has flags */
+static void tcg_out_goto_target(TCGContext *s)
+{
+    s->code_gen_goto_target = s->code_ptr;
+    tcg_out_ld(s, TCG_TYPE_I32, TCG_REG_X0, TCG_AREG0, offsetof(CPUARMState, hflags));
+    tcg_out_ld(s, TCG_TYPE_PTR, TCG_REG_X3, TCG_AREG0,
+               (int)offsetof(ARMCPU, neg.branch_targets) - (int)offsetof(ARMCPU, env));
+    tcg_out_insn(s, 3510, ORR, TCG_TYPE_I32, TCG_REG_X2, TCG_REG_X2, TCG_REG_X0);
+
+    /* X3 = &branch_targets[branch_target_index(pc)] */
+    tcg_out_ubfm(s, TCG_TYPE_I64, TCG_REG_X4, TCG_REG_X1, 1, BRANCH_TARGET_BITS);
+    tcg_out_insn(s, 3502S, ADD_LSL, TCG_TYPE_I64, TCG_REG_X3, TCG_REG_X3, TCG_REG_X4, BRANCH_TARGET_SHIFT);
+
+    QEMU_BUILD_BUG_ON(offsetof(BranchTarget, pc) != 0 || offsetof(BranchTarget, code) != 8);
+    tcg_out_insn(s, 3314, LDP, TCG_REG_X5, TCG_REG_X6, TCG_REG_X3, 0, 1, 0);
+    tcg_out_ld(s, TCG_TYPE_I32, TCG_REG_X7, TCG_REG_X3, offsetof(BranchTarget, flags));
+    tcg_out_insn(s, 3510, EOR, TCG_TYPE_I64, TCG_REG_X5, TCG_REG_X5, TCG_REG_X1);
+    tcg_out_insn(s, 3510, EOR, TCG_TYPE_I32, TCG_REG_X7, TCG_REG_X7, TCG_REG_X2);
+    tcg_out_insn(s, 3510, ORR, TCG_TYPE_I64, TCG_REG_X5, TCG_REG_X5, TCG_REG_X7);
+    tcg_out_insn(s, 3201, CBNZ, TCG_TYPE_I64, TCG_REG_X5, 2);
+    tcg_out_insn(s, 3207, BR, TCG_REG_X6);
+
+    tcg_out_mov(s, TCG_TYPE_PTR, TCG_REG_X0, TCG_AREG0);
+    tcg_out_call(s, (tcg_insn_unit *)helper_lookup_tb_ptr);
+    tcg_out_insn(s, 3207, BR, TCG_REG_X0);
+}
+#endif
+
 static void tcg_target_qemu_prologue(TCGContext *s)
 {
     TCGReg r;
@@ -2897,6 +2940,10 @@ static void tcg_target_qemu_prologue(TCGContext *s)
     tcg_out_insn(s, 3314, LDP, TCG_REG_FP, TCG_REG_LR,
                  TCG_REG_SP, PUSH_SIZE, 0, 1);
     tcg_out_insn(s, 3207, RET, TCG_REG_LR);
+
+#if TCG_TARGET_HAS_goto_target
+    tcg_out_goto_target(s);
+#endif
 }
 
 static void tcg_out_nop_fill(tcg_insn_unit *p, int count)

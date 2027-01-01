@@ -2285,6 +2285,9 @@ static inline void tcg_out_op(TCGContext *s, TCGOpcode opc,
         /* jmp to the given host address (could be epilogue) */
         tcg_out_modrm(s, OPC_GRP5, EXT5_JMPN_Ev, a0);
         break;
+    case INDEX_op_goto_target:
+        tcg_out_jmp(s, s->code_gen_goto_target);
+        break;
     case INDEX_op_br:
         tcg_out_jxx(s, JCC_JMP, arg_label(a0), 0);
         break;
@@ -2951,6 +2954,7 @@ static void tcg_out_vec_op(TCGContext *s, TCGOpcode opc,
 static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
 {
     static const TCGTargetOpDef r = { .args_ct_str = { "r" } };
+    static const TCGTargetOpDef S_d = { .args_ct_str = { "S", "d" } };
     static const TCGTargetOpDef ri_r = { .args_ct_str = { "ri", "r" } };
     static const TCGTargetOpDef re_r = { .args_ct_str = { "re", "r" } };
     static const TCGTargetOpDef qi_r = { .args_ct_str = { "qi", "r" } };
@@ -2981,6 +2985,8 @@ static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
     switch (op) {
     case INDEX_op_goto_ptr:
         return &r;
+    case INDEX_op_goto_target:
+        return &S_d;
 
     case INDEX_op_ld8u_i32:
     case INDEX_op_ld8u_i64:
@@ -3678,6 +3684,38 @@ static const int tcg_target_callee_save_regs[] = {
      & ~(TCG_TARGET_STACK_ALIGN - 1))
 
 /* Generate global QEMU prologue and epilogue code */
+#if TCG_TARGET_HAS_goto_target
+/* Unidbg: see tcg_gen_goto_target. RSI is the PC, and EDX has flags */
+static void tcg_out_goto_target(TCGContext *s)
+{
+    uint8_t *other_pc, *other_flags;
+
+    s->code_gen_goto_target = s->code_ptr;
+    tcg_out_modrm_offset(s, OPC_ARITH_GvEv + (ARITH_OR << 3), TCG_REG_EDX, TCG_AREG0, offsetof(CPUARMState, hflags));
+
+    /* RAX = &branch_targets[branch_target_index(pc)] */
+    tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_EAX, TCG_REG_ESI);
+    tcg_out_shifti(s, SHIFT_SHL + P_REXW, TCG_REG_EAX, BRANCH_TARGET_SHIFT - 1);
+    tgen_arithi(s, ARITH_AND, TCG_REG_EAX, (BRANCH_TARGETS - 1) << BRANCH_TARGET_SHIFT, 0);
+    tcg_out_modrm_offset(s, OPC_ADD_GvEv + P_REXW, TCG_REG_EAX, TCG_AREG0,
+                         (int)offsetof(ARMCPU, neg.branch_targets) - (int)offsetof(ARMCPU, env));
+
+    tcg_out_modrm_offset(s, OPC_CMP_GvEv + P_REXW, TCG_REG_ESI, TCG_REG_EAX, offsetof(BranchTarget, pc));
+    tcg_out8(s, OPC_JCC_short + JCC_JNE);
+    other_pc = s->code_ptr++;
+    tcg_out_modrm_offset(s, OPC_CMP_GvEv, TCG_REG_EDX, TCG_REG_EAX, offsetof(BranchTarget, flags));
+    tcg_out8(s, OPC_JCC_short + JCC_JNE);
+    other_flags = s->code_ptr++;
+    tcg_out_modrm_offset(s, OPC_GRP5, EXT5_JMPN_Ev, TCG_REG_EAX, offsetof(BranchTarget, code));
+
+    *other_pc = s->code_ptr - other_pc - 1;
+    *other_flags = s->code_ptr - other_flags - 1;
+    tcg_out_mov(s, TCG_TYPE_PTR, tcg_target_call_iarg_regs[0], TCG_AREG0);
+    tcg_out_call(s, (tcg_insn_unit *)helper_lookup_tb_ptr);
+    tcg_out_modrm(s, OPC_GRP5, EXT5_JMPN_Ev, TCG_REG_EAX);
+}
+#endif
+
 static void tcg_target_qemu_prologue(TCGContext *s)
 {
     int i, stack_addend;
@@ -3728,6 +3766,10 @@ static void tcg_target_qemu_prologue(TCGContext *s)
         tcg_out_pop(s, tcg_target_callee_save_regs[i]);
     }
     tcg_out_opc(s, OPC_RET, 0, 0, 0);
+
+#if TCG_TARGET_HAS_goto_target
+    tcg_out_goto_target(s);
+#endif
 }
 
 static void tcg_out_nop_fill(tcg_insn_unit *p, int count)

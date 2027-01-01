@@ -1450,6 +1450,51 @@ static void test_arm_neon_cmp0(void)
     }
 }
 
+/* Unidbg: one address is the target of branches to ARM and to Thumb code */
+static void test_arm_branch_targets(void)
+{
+    const uint32_t code[] = {
+        0xe3a04014, // mov r4, #20
+        0xe12fff35, // blx r5
+        0xe12fff36, // blx r6
+        0xe2544001, // subs r4, r4, #1
+        0x1afffffb, // bne #-12
+        0xe3a04014, // where it ends
+        // adds r0, #1; bx lr in Thumb, and an instruction with the condition MI, add r1, r1, #1 and bx lr in ARM
+        0x47703001,
+        0xe2811001,
+        0xe12fff1e,
+    };
+    const uint32_t add_0x10[] = {0x47703010, 0xe2811010}; // both with #0x10
+    uint32_t r0 = 0, r1 = 0, r5 = code_start + 0x18, r6 = r5 | 1;
+    uc_engine *uc;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, (const char *)code, sizeof(code), UC_CPU_ARM_CORTEX_A15);
+    OK(uc_reg_write(uc, UC_ARM_REG_R0, &r0));
+    OK(uc_reg_write(uc, UC_ARM_REG_R1, &r1));
+    OK(uc_reg_write(uc, UC_ARM_REG_R5, &r5));
+    OK(uc_reg_write(uc, UC_ARM_REG_R6, &r6));
+    OK(uc_emu_start(uc, code_start, code_start + 0x14, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R0, &r0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R1, &r1));
+    TEST_CHECK(r0 == 20 && r1 == 20);
+    TEST_MSG("%u %u", r0, r1);
+
+    OK(uc_mem_write(uc, r5, add_0x10, sizeof(add_0x10)));
+    OK(uc_ctl_remove_cache(uc, r5, r5 + sizeof(add_0x10)));
+    OK(uc_emu_start(uc, code_start, code_start + 0x14, 0, 0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R0, &r0));
+    OK(uc_reg_read(uc, UC_ARM_REG_R1, &r1));
+    TEST_CHECK(r0 == 20 * 0x11 && r1 == 20 * 0x11);
+    TEST_MSG("%u %u", r0, r1);
+
+    // nothing is at 0
+    r5 = 0;
+    OK(uc_reg_write(uc, UC_ARM_REG_R5, &r5));
+    uc_assert_err(UC_ERR_FETCH_UNMAPPED, uc_emu_start(uc, code_start, code_start + 0x14, 0, 0));
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1496,4 +1541,5 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_neon_undefined", test_arm_neon_undefined},
              {"test_arm_vcvt_fixed_rounding", test_arm_vcvt_fixed_rounding},
              {"test_arm_neon_cmp0", test_arm_neon_cmp0},
+             {"test_arm_branch_targets", test_arm_branch_targets},
              {NULL, NULL}};

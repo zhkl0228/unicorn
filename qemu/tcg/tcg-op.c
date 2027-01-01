@@ -2784,6 +2784,15 @@ void tcg_gen_lookup_and_goto_ptr(TCGContext *tcg_ctx)
 #endif
 }
 
+void tcg_gen_goto_target(TCGContext *tcg_ctx, TCGv_i64 pc, TCGv_i64 flags)
+{
+#if TCG_TARGET_HAS_goto_target
+    tcg_gen_op2_i64(tcg_ctx, INDEX_op_goto_target, pc, flags);
+#else
+    tcg_gen_lookup_and_goto_ptr(tcg_ctx);
+#endif
+}
+
 static inline MemOp tcg_canonicalize_memop(MemOp op, bool is64, bool st)
 {
     /* Trigger the asserts within as early as possible.  */

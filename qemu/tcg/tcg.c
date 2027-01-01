@@ -1172,6 +1172,8 @@ bool tcg_op_supported(TCGOpcode op)
 
     case INDEX_op_goto_ptr:
         return TCG_TARGET_HAS_goto_ptr;
+    case INDEX_op_goto_target:
+        return TCG_TARGET_HAS_goto_target;
 
     case INDEX_op_mov_i32:
     case INDEX_op_movi_i32:

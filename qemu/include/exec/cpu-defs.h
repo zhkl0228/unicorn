@@ -234,6 +234,7 @@ typedef struct CPUTLB {
  */
 typedef struct CPUNegativeOffsetState {
     CPUTLB tlb;
+    BranchTarget *branch_targets; /* Unidbg: those of CPUState */
     IcountDecr icount_decr;
 } CPUNegativeOffsetState;
 
