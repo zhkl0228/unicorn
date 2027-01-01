@@ -218,6 +218,37 @@ static void tlb_mmu_flush_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
     memset(desc->vtable, -1, sizeof(desc->vtable));
 }
 
+/*
+ * Unidbg: a TLB is resized when it is flushed, which hardly ever happens here. So a table that has replaced twice as
+ * many entries as it has room for becomes larger, and starts empty, as after a flush.
+ */
+static void tlb_grow(struct uc_struct *uc, CPUTLBDesc *desc, CPUTLBDescFast *fast)
+{
+    /* 64 MB of pages of 4 KB */
+    const size_t max_entries = (size_t)1 << MIN(14, CPU_TLB_DYN_MAX_BITS);
+    size_t n_entries = tlb_n_entries(fast);
+
+    if (desc->vindex <= 2 * n_entries || n_entries >= max_entries) {
+        return;
+    }
+    n_entries = MIN(4 * n_entries, max_entries);
+
+    CPUTLBEntry *table = g_try_new(CPUTLBEntry, n_entries);
+    CPUIOTLBEntry *iotlb = g_try_new(CPUIOTLBEntry, n_entries);
+    if (table == NULL || iotlb == NULL) {
+        g_free(table);
+        g_free(iotlb);
+        return;
+    }
+    memset(iotlb, 0, sizeof(CPUIOTLBEntry) * n_entries);
+    g_free(fast->table);
+    g_free(desc->iotlb);
+    fast->mask = (n_entries - 1) << CPU_TLB_ENTRY_BITS;
+    fast->table = table;
+    desc->iotlb = iotlb;
+    tlb_mmu_flush_locked(desc, fast);
+}
+
 static void tlb_flush_one_mmuidx_locked(CPUArchState *env, int mmu_idx,
                                         int64_t now)
 {
@@ -403,12 +434,6 @@ void tlb_flush_phys_range(CPUState *cpu, hwaddr address, hwaddr size)
         int mmu_idx = ctz32(work);
         CPUTLBDesc *desc = &tlb->d[mmu_idx];
         size_t n = tlb_n_entries(&tlb->f[mmu_idx]);
-
-        /* only a flush of all makes a table larger, and one that is nearly full needs it */
-        if (desc->n_used_entries * 100 / n > 70 && n < 1ULL << CPU_TLB_DYN_MAX_BITS) {
-            tlb_flush(cpu);
-            return;
-        }
 
         if (tlb->c.scattered || pages >= n) {
             for (i = 0; i < n; i++) {
@@ -919,6 +944,8 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
 
     wp_flags = cpu_watchpoint_address_matches(cpu, vaddr_page,
                                               TARGET_PAGE_SIZE);
+
+    tlb_grow(env->uc, desc, &tlb->f[mmu_idx]);
 
     index = tlb_index(env, mmu_idx, vaddr_page);
     te = tlb_entry(env, mmu_idx, vaddr_page);
