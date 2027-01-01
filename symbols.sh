@@ -2746,6 +2746,7 @@ helper_advsimd_f16touinth \
 helper_exception_return \
 helper_sqrt_f16 \
 helper_dc_zva \
+helper_dc_zva_known_page \
 read_raw_cp_reg \
 pmu_init \
 pmu_op_start \

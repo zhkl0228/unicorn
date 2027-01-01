@@ -1095,6 +1095,27 @@ uint32_t HELPER(sqrt_f16)(uint32_t a, void *fpstp)
     return float16_sqrt(a, s);
 }
 
+/*
+ * Unidbg: a page that the translated code stores to itself, see notdirty_write, when no write hook is to hear of it, and
+ * without a hypervisor or a register that forbids it. Otherwise the result is 0, and nothing has happened.
+ */
+uint32_t HELPER(dc_zva_known_page)(CPUARMState *env, uint64_t vaddr)
+{
+    uint64_t blocklen = 4 << env_archcpu(env)->dcz_blocksize;
+    void *host;
+
+    if (HOOK_EXISTS(env->uc, UC_HOOK_MEM_WRITE) || env->cp15.hcr_el2 != 0 ||
+            (arm_current_el(env) == 0 && !(env->cp15.sctlr_el[1] & SCTLR_DZE))) {
+        return 0;
+    }
+    host = tlb_vaddr_to_host(env, vaddr & ~(blocklen - 1), MMU_DATA_STORE, cpu_mmu_index(env, false));
+    if (host == NULL) {
+        return 0;
+    }
+    memset(host, 0, blocklen);
+    return 1;
+}
+
 void HELPER(dc_zva)(CPUARMState *env, uint64_t vaddr_in)
 {
     /*
@@ -1116,15 +1137,8 @@ void HELPER(dc_zva)(CPUARMState *env, uint64_t vaddr_in)
     bool probed = false;
     int i;
 
-    /* Unidbg: a page that the translated code stores to itself, see notdirty_write, when no write hook is to hear of it */
-    void *host = HOOK_EXISTS(uc, UC_HOOK_MEM_WRITE) ? NULL : tlb_vaddr_to_host(env, vaddr, MMU_DATA_STORE, mmu_idx);
-    if (host) {
-        memset(host, 0, blocklen);
-        return;
-    }
-
     /*
-     * Else QEMU's TLB probing would only store 0 at vaddr_in and at the block, twice, before the stores below, and the
+     * QEMU's TLB probing would only store 0 at vaddr_in and at the block, twice, before the stores below, and the
      * write hooks would hear of those as stores of their own. Store at vaddr_in first only where a store may fault, so
      * that the fault is still at vaddr_in.
      */

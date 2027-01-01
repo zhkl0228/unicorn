@@ -1820,7 +1820,7 @@ static void handle_sys(DisasContext *s, uint32_t insn, bool isread,
     const ARMCPRegInfo *ri;
     TCGv_i64 tcg_rt;
     uc_engine *uc = s->uc;
-    TCGLabel *label = NULL;
+    TCGLabel *label = NULL, *zeroed = NULL;
     struct hook *hook;
     HOOK_FOREACH_VAR_DECLARE;
 
@@ -1889,6 +1889,16 @@ static void handle_sys(DisasContext *s, uint32_t insn, bool isread,
         return;
     }
 
+    if ((ri->type & ~(ARM_CP_FLAG_MASK & ~ARM_CP_SPECIAL)) == ARM_CP_DC_ZVA) {
+        // Unidbg: one call is enough for most of them
+        TCGv_i32 done = tcg_temp_new_i32(tcg_ctx);
+
+        zeroed = gen_new_label(tcg_ctx);
+        gen_helper_dc_zva_known_page(tcg_ctx, done, tcg_ctx->cpu_env, cpu_reg(s, rt));
+        tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_NE, done, 0, zeroed);
+        tcg_temp_free_i32(tcg_ctx, done);
+    }
+
     if (ri->accessfn) {
         /* Emit code to perform further access permissions checks at
          * runtime; this may result in an exception.
@@ -1943,6 +1953,7 @@ static void handle_sys(DisasContext *s, uint32_t insn, bool isread,
         // Unidbg: a store of it that faulted or a write hook that stopped the emulation stops it here, as one of
         // tcg_gen_qemu_st does, not at the end of the TB
         check_exit_request(tcg_ctx);
+        gen_set_label(tcg_ctx, zeroed);
         may_gen_set_label(s, label);
         return;
     default:
