@@ -561,11 +561,11 @@ typedef struct TCGTempSet {
 
 /* While we limit helpers to 6 arguments, for 32-bit hosts, with padding,
    this imples a max of 6*2 (64-bit in) + 2 (64-bit out) = 14 operands.
-   There are never more than 2 outputs, which means that we can store all
-   dead + sync data within 16 bits.  */
-#define DEAD_ARG  4
+   Unidbg: there are never more than 3 outputs, see arm_flags_i64, so the
+   dead + sync data needs 17 bits.  */
+#define DEAD_ARG  8
 #define SYNC_ARG  1
-typedef uint16_t TCGLifeData;
+typedef uint32_t TCGLifeData;
 
 /* The layout here is designed to avoid a bitfield crossing of
    a 32-bit boundary, which would cause GCC to add extra padding.  */
@@ -581,7 +581,7 @@ typedef struct TCGOp {
     unsigned param2 : 4;        /* 16 */
 
     /* Lifetime data of the operands.  */
-    unsigned life   : 16;       /* 32 */
+    TCGLifeData life;
 
     /* Next and previous opcodes.  */
     QTAILQ_ENTRY(TCGOp) link;
@@ -590,7 +590,7 @@ typedef struct TCGOp {
     TCGArg args[MAX_OPC_PARAM];
 
     /* Register preferences for the output(s).  */
-    TCGRegSet output_pref[2];
+    TCGRegSet output_pref[3];
 } TCGOp;
 
 #define TCGOP_CALLI(X)    (X)->param1
@@ -937,15 +937,6 @@ static inline TCGArg tcgv_vec_arg(TCGContext *tcg_ctx, TCGv_vec v)
 #define TCG_ARM_FLAGS_SUB 1
 #define TCG_ARM_FLAGS_32  2
 
-/* Unidbg: the globals that TCG_OPF_ARM_FLAGS is about */
-#define TCG_ARM_FLAGS_COUNT 4
-static inline TCGTemp *tcg_arm_flag(TCGContext *s, int i)
-{
-    TCGv_i32 flags[TCG_ARM_FLAGS_COUNT] = { s->cpu_CF, s->cpu_VF, s->cpu_NF, s->cpu_ZF };
-
-    return tcgv_i32_temp(s, flags[i]);
-}
-
 static inline TCGv_i32 temp_tcgv_i32(TCGContext *tcg_ctx, TCGTemp *t)
 {
     (void)temp_idx(tcg_ctx, t); /* trigger embedded assert */
@@ -1201,15 +1192,12 @@ enum {
     /* Unidbg: instruction changes a status register of the host: it cannot be removed either, but it cannot trigger
        exceptions.  */
     TCG_OPF_STATUS       = 0x80,
-    /* Unidbg: writes the flags of ARM to CPUARMState, see tcg_arm_flag.
-       Their globals have to be read from there. Not removed either. */
-    TCG_OPF_ARM_FLAGS    = 0x100,
 };
 
 typedef struct TCGOpDef {
     const char *name;
     uint8_t nb_oargs, nb_iargs, nb_cargs, nb_args;
-    uint16_t flags;
+    uint8_t flags;
     TCGArgConstraint *args_ct;
     int *sorted_args;
 #if defined(CONFIG_DEBUG_TCG)

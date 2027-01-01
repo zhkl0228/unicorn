@@ -1473,28 +1473,11 @@ static void tcg_out_brcond2(TCGContext *s, const TCGArg *args,
 #endif
 
 #if TCG_TARGET_HAS_arm_flags
-static void tcg_out_arm_nz(TCGContext *s, int rexw, TCGReg value, TCGReg scratch)
-{
-    TCGReg n = value;
-
-    if (rexw) {
-        tcg_out_mov(s, TCG_TYPE_I64, scratch, value);
-        tcg_out_shifti(s, SHIFT_SHR + rexw, scratch, 32);
-        n = scratch;
-    }
-    tcg_out_st(s, TCG_TYPE_I32, n, TCG_AREG0, offsetof(CPUARMState, NF));
-    if (rexw) {
-        tgen_arithr(s, ARITH_OR, scratch, value);
-    }
-    tcg_out_st(s, TCG_TYPE_I32, n, TCG_AREG0, offsetof(CPUARMState, ZF));
-}
-
 /* Unidbg: RESULT is the first operand too */
-static void tcg_out_arm_flags(TCGContext *s, TCGReg result, TCGReg scratch, tcg_target_long b, bool const_b,
+static void tcg_out_arm_flags(TCGContext *s, TCGReg c, TCGReg v, TCGReg result, tcg_target_long b, bool const_b,
                               TCGArg kind)
 {
-    int rexw = kind & TCG_ARM_FLAGS_32 ? 0 : P_REXW;
-    int insn = (kind & TCG_ARM_FLAGS_SUB ? ARITH_SUB : ARITH_ADD) + rexw;
+    int insn = (kind & TCG_ARM_FLAGS_SUB ? ARITH_SUB : ARITH_ADD) + (kind & TCG_ARM_FLAGS_32 ? 0 : P_REXW);
 
     if (const_b) {
         tgen_arithi(s, insn, result, b, 1);
@@ -1502,13 +1485,10 @@ static void tcg_out_arm_flags(TCGContext *s, TCGReg result, TCGReg scratch, tcg_
         tgen_arithr(s, insn, result, b);
     }
     /* C of a subtraction is that there is no borrow */
-    tcg_out_modrm(s, OPC_SETCC | (kind & TCG_ARM_FLAGS_SUB ? JCC_JAE : JCC_JB), 0, scratch);
-    tcg_out_ext8u(s, scratch, scratch);
-    tcg_out_st(s, TCG_TYPE_I32, scratch, TCG_AREG0, offsetof(CPUARMState, CF));
-    tcg_out_modrm(s, OPC_SETCC | JCC_JO, 0, scratch);
-    tcg_out_shifti(s, SHIFT_SHL, scratch, 31);
-    tcg_out_st(s, TCG_TYPE_I32, scratch, TCG_AREG0, offsetof(CPUARMState, VF));
-    tcg_out_arm_nz(s, rexw, result, scratch);
+    tcg_out_modrm(s, OPC_SETCC | (kind & TCG_ARM_FLAGS_SUB ? JCC_JAE : JCC_JB), 0, c);
+    tcg_out_modrm(s, OPC_SETCC | JCC_JO, 0, v);
+    tcg_out_ext8u(s, c, c);
+    tcg_out_shifti(s, SHIFT_SHL, v, 31);
 }
 #endif
 
@@ -2331,12 +2311,7 @@ static inline void tcg_out_op(TCGContext *s, TCGOpcode opc,
 #if TCG_TARGET_HAS_arm_flags
     case INDEX_op_arm_flags_i32:
     case INDEX_op_arm_flags_i64:
-        tcg_out_arm_flags(s, a0, a1, args[3], const_args[3], args[4]);
-        break;
-    case INDEX_op_arm_logic_flags_i64:
-        tcg_out_arm_nz(s, a2 & TCG_ARM_FLAGS_32 ? 0 : P_REXW, a1, a0);
-        tgen_arithr(s, ARITH_XOR, a0, a0);
-        tcg_out_st(s, TCG_TYPE_I64, a0, TCG_AREG0, offsetof(CPUARMState, CF));
+        tcg_out_arm_flags(s, a0, a1, a2, args[4], const_args[4], args[5]);
         break;
 #endif
     case INDEX_op_check_exit:
@@ -3026,8 +3001,7 @@ static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
     static const TCGTargetOpDef r_0_re = { .args_ct_str = { "r", "0", "re" } };
     static const TCGTargetOpDef r_0_ci = { .args_ct_str = { "r", "0", "ci" } };
     static const TCGTargetOpDef r_L = { .args_ct_str = { "r", "L" } };
-    static const TCGTargetOpDef er_r = { .args_ct_str = { "&r", "r" } };
-    static const TCGTargetOpDef r_r_0_re = { .args_ct_str = { "r", "r", "0", "re" } };
+    static const TCGTargetOpDef r_r_r_2_re = { .args_ct_str = { "r", "r", "r", "2", "re" } };
     static const TCGTargetOpDef L_L = { .args_ct_str = { "L", "L" } };
     static const TCGTargetOpDef r_L_L = { .args_ct_str = { "r", "L", "L" } };
     static const TCGTargetOpDef r_r_L = { .args_ct_str = { "r", "r", "L" } };
@@ -3049,9 +3023,7 @@ static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
         return &S_d;
     case INDEX_op_arm_flags_i32:
     case INDEX_op_arm_flags_i64:
-        return &r_r_0_re;
-    case INDEX_op_arm_logic_flags_i64:
-        return &er_r;
+        return &r_r_r_2_re;
 
     case INDEX_op_ld8u_i32:
     case INDEX_op_ld8u_i64:

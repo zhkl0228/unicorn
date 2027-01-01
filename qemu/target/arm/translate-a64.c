@@ -700,14 +700,6 @@ static inline void gen_set_NZ64(TCGContext *tcg_ctx, TCGv_i64 result)
 /* Set NZCV as for a logical operation: NZ as per result, CV cleared. */
 static inline void gen_logic_CC(TCGContext *tcg_ctx, int sf, TCGv_i64 result)
 {
-    if (TCG_TARGET_HAS_arm_flags) {
-        TCGv_i64 scratch = tcg_temp_new_i64(tcg_ctx);
-
-        tcg_gen_op3(tcg_ctx, INDEX_op_arm_logic_flags_i64, tcgv_i64_arg(tcg_ctx, scratch),
-                    tcgv_i64_arg(tcg_ctx, result), sf ? 0 : TCG_ARM_FLAGS_32);
-        tcg_temp_free_i64(tcg_ctx, scratch);
-        return;
-    }
     if (sf) {
         gen_set_NZ64(tcg_ctx, result);
     } else {
@@ -718,13 +710,18 @@ static inline void gen_logic_CC(TCGContext *tcg_ctx, int sf, TCGv_i64 result)
     tcg_gen_movi_i32(tcg_ctx, tcg_ctx->cpu_VF, 0);
 }
 
-/* Unidbg: dest = T0 + T1 or T0 - T1, and the flags, with one operation */
+/* Unidbg: dest = T0 + T1 or T0 - T1, and the flags, with an operation for it */
 static void gen_arm_flags(TCGContext *tcg_ctx, int sf, TCGArg sub, TCGv_i64 dest, TCGv_i64 t0, TCGv_i64 t1)
 {
-    TCGv_i64 scratch = tcg_temp_new_i64(tcg_ctx);
-
-    tcg_gen_op5i_i64(tcg_ctx, INDEX_op_arm_flags_i64, dest, scratch, t0, t1, sub | (sf ? 0 : TCG_ARM_FLAGS_32));
-    tcg_temp_free_i64(tcg_ctx, scratch);
+    tcg_gen_op6(tcg_ctx, INDEX_op_arm_flags_i64, tcgv_i32_arg(tcg_ctx, tcg_ctx->cpu_CF),
+                tcgv_i32_arg(tcg_ctx, tcg_ctx->cpu_VF), tcgv_i64_arg(tcg_ctx, dest), tcgv_i64_arg(tcg_ctx, t0),
+                tcgv_i64_arg(tcg_ctx, t1), sub | (sf ? 0 : TCG_ARM_FLAGS_32));
+    if (sf) {
+        gen_set_NZ64(tcg_ctx, dest);
+    } else {
+        tcg_gen_extrl_i64_i32(tcg_ctx, tcg_ctx->cpu_ZF, dest);
+        tcg_gen_mov_i32(tcg_ctx, tcg_ctx->cpu_NF, tcg_ctx->cpu_ZF);
+    }
 }
 
 /* dest = T0 + T1; compute C, N, V and Z flags */

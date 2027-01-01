@@ -1340,26 +1340,7 @@ static void tcg_out_cmp(TCGContext *s, TCGType ext, TCGReg a,
 }
 
 #if TCG_TARGET_HAS_arm_flags
-/* Unidbg: two flags that are neighbours, the offset in units of 4 bytes */
-static void tcg_out_arm_flag_pair(TCGContext *s, TCGReg flag, TCGReg next, int offset)
-{
-    QEMU_BUILD_BUG_ON(offsetof(CPUARMState, ZF) >= 64 * 4);
-    tcg_out32(s, I3314_STP | 1u << 24 | (offset / 4) << 15 | next << 10 | TCG_AREG0 << 5 | flag);
-}
-
-static void tcg_out_arm_nz(TCGContext *s, TCGType ext, TCGReg value, TCGReg scratch)
-{
-    QEMU_BUILD_BUG_ON(offsetof(CPUARMState, ZF) != offsetof(CPUARMState, NF) + 4);
-    if (ext == TCG_TYPE_I32) {
-        tcg_out_arm_flag_pair(s, value, value, offsetof(CPUARMState, NF));
-    } else {
-        tcg_out_shr(s, TCG_TYPE_I64, TCG_REG_TMP, value, 32);
-        tcg_out_insn(s, 3510, ORR, TCG_TYPE_I32, scratch, TCG_REG_TMP, value);
-        tcg_out_arm_flag_pair(s, TCG_REG_TMP, scratch, offsetof(CPUARMState, NF));
-    }
-}
-
-static void tcg_out_arm_flags(TCGContext *s, TCGReg result, TCGReg scratch, TCGReg a, tcg_target_long b, bool const_b,
+static void tcg_out_arm_flags(TCGContext *s, TCGReg c, TCGReg v, TCGReg result, TCGReg a, tcg_target_long b, bool const_b,
                               TCGArg kind)
 {
     TCGType ext = kind & TCG_ARM_FLAGS_32 ? TCG_TYPE_I32 : TCG_TYPE_I64;
@@ -1378,11 +1359,8 @@ static void tcg_out_arm_flags(TCGContext *s, TCGReg result, TCGReg scratch, TCGR
         tcg_out_insn(s, 3401, ADDSI, ext, result, a, sub ? -b : b);
     }
     /* CSET and CSETM */
-    tcg_out32(s, I3506_CSINC | TCG_REG_XZR << 16 | COND_CC << 12 | TCG_REG_XZR << 5 | TCG_REG_TMP);
-    tcg_out32(s, I3506_CSINV | TCG_REG_XZR << 16 | COND_VC << 12 | TCG_REG_XZR << 5 | scratch);
-    QEMU_BUILD_BUG_ON(offsetof(CPUARMState, VF) != offsetof(CPUARMState, CF) + 4);
-    tcg_out_arm_flag_pair(s, TCG_REG_TMP, scratch, offsetof(CPUARMState, CF));
-    tcg_out_arm_nz(s, ext, result, scratch);
+    tcg_out32(s, I3506_CSINC | TCG_REG_XZR << 16 | COND_CC << 12 | TCG_REG_XZR << 5 | c);
+    tcg_out32(s, I3506_CSINV | TCG_REG_XZR << 16 | COND_VC << 12 | TCG_REG_XZR << 5 | v);
 }
 #endif
 
@@ -2055,14 +2033,10 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
 
 #if TCG_TARGET_HAS_arm_flags
     case INDEX_op_arm_flags_i32:
-        tcg_out_arm_flags(s, a0, a1, a2, const_args[3] ? (int32_t)args[3] : args[3], const_args[3], args[4]);
+        tcg_out_arm_flags(s, a0, a1, a2, args[3], const_args[4] ? (int32_t)args[4] : args[4], const_args[4], args[5]);
         break;
     case INDEX_op_arm_flags_i64:
-        tcg_out_arm_flags(s, a0, a1, a2, args[3], const_args[3], args[4]);
-        break;
-    case INDEX_op_arm_logic_flags_i64:
-        tcg_out_arm_nz(s, a2 & TCG_ARM_FLAGS_32 ? TCG_TYPE_I32 : TCG_TYPE_I64, a1, a0);
-        tcg_out_st(s, TCG_TYPE_I64, TCG_REG_XZR, TCG_AREG0, offsetof(CPUARMState, CF));
+        tcg_out_arm_flags(s, a0, a1, a2, args[3], args[4], const_args[4], args[5]);
         break;
 #endif
 
@@ -2795,7 +2769,7 @@ static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
     static const TCGTargetOpDef w_w_wN = { .args_ct_str = { "w", "w", "wN" } };
     static const TCGTargetOpDef w_w_wZ = { .args_ct_str = { "w", "w", "wZ" } };
     static const TCGTargetOpDef r_r_ri = { .args_ct_str = { "r", "r", "ri" } };
-    static const TCGTargetOpDef r_r_r_rA = { .args_ct_str = { "r", "r", "r", "rA" } };
+    static const TCGTargetOpDef r_r_r_r_rA = { .args_ct_str = { "r", "r", "r", "r", "rA" } };
     static const TCGTargetOpDef r_r_rA = { .args_ct_str = { "r", "r", "rA" } };
     static const TCGTargetOpDef r_r_rL = { .args_ct_str = { "r", "r", "rL" } };
     static const TCGTargetOpDef r_r_rAL
@@ -2818,9 +2792,7 @@ static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
         return &P_F;
     case INDEX_op_arm_flags_i32:
     case INDEX_op_arm_flags_i64:
-        return &r_r_r_rA;
-    case INDEX_op_arm_logic_flags_i64:
-        return &r_r;
+        return &r_r_r_r_rA;
 
     case INDEX_op_ld8u_i32:
     case INDEX_op_ld8s_i32:

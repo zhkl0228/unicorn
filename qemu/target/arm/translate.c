@@ -475,13 +475,13 @@ static inline void mb_tcg_opcode_cmp_hook(TCGContext *tcg_ctx, TCGv_i32 v0, TCGv
     }
 }
 
-/* Unidbg: dest = T0 + T1 or T0 - T1, and the flags, with one operation */
+/* Unidbg: dest = T0 + T1 or T0 - T1, and the flags, with an operation for it */
 static void gen_arm_flags(TCGContext *tcg_ctx, TCGArg sub, TCGv_i32 dest, TCGv_i32 t0, TCGv_i32 t1)
 {
-    TCGv_i32 scratch = tcg_temp_new_i32(tcg_ctx);
-
-    tcg_gen_op5i_i32(tcg_ctx, INDEX_op_arm_flags_i32, dest, scratch, t0, t1, sub | TCG_ARM_FLAGS_32);
-    tcg_temp_free_i32(tcg_ctx, scratch);
+    tcg_gen_op6i_i32(tcg_ctx, INDEX_op_arm_flags_i32, tcg_ctx->cpu_CF, tcg_ctx->cpu_VF, tcg_ctx->cpu_NF, t0, t1,
+                     sub | TCG_ARM_FLAGS_32);
+    tcg_gen_mov_i32(tcg_ctx, tcg_ctx->cpu_ZF, tcg_ctx->cpu_NF);
+    tcg_gen_mov_i32(tcg_ctx, dest, tcg_ctx->cpu_NF);
 }
 
 /* dest = T0 + T1. Compute C, N, V and Z flags */

@@ -860,7 +860,7 @@ void tcg_optimize(TCGContext *s)
         affected = -1;
         switch (opc) {
         case INDEX_op_arm_flags_i64:
-            if (op->args[4] & TCG_ARM_FLAGS_32) {
+            if (op->args[5] & TCG_ARM_FLAGS_32) {
                 mask = 0xffffffffu;
             }
             break;
@@ -1507,11 +1507,6 @@ void tcg_optimize(TCGContext *s)
                        first output argument (only one supported so far). */
                     if (i == 0) {
                         arg_info(op->args[i])->mask = mask;
-                    }
-                }
-                if (def->flags & TCG_OPF_ARM_FLAGS) {
-                    for (i = 0; i < TCG_ARM_FLAGS_COUNT; i++) {
-                        reset_ts(tcg_arm_flag(s, i));
                     }
                 }
             }

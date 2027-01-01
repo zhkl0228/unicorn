@@ -1184,7 +1184,6 @@ bool tcg_op_supported(TCGOpcode op)
         return TCG_TARGET_HAS_check_exit;
     case INDEX_op_arm_flags_i32:
     case INDEX_op_arm_flags_i64:
-    case INDEX_op_arm_logic_flags_i64:
         return TCG_TARGET_HAS_arm_flags;
 
     case INDEX_op_mov_i32:
@@ -1860,9 +1859,9 @@ void tcg_dump_op(TCGContext *s, bool have_prefs, TCGOp* op)
     if (op->life) {
         unsigned life = op->life;
 
-        if (life & (SYNC_ARG * 3)) {
+        if (life & (SYNC_ARG * 7)) {
             fprintf(stderr, "  sync:");
-            for (i = 0; i < 2; ++i) {
+            for (i = 0; i < 3; ++i) {
                 if (life & (SYNC_ARG << i)) {
                     fprintf(stderr, " %d", i);
                 }
@@ -2516,6 +2515,31 @@ static void liveness_pass_1(TCGContext *s)
             }
             goto do_not_remove;
 
+        case INDEX_op_arm_flags_i32:
+            opc_new = op->args[5] & TCG_ARM_FLAGS_SUB ? INDEX_op_sub_i32 : INDEX_op_add_i32;
+            goto do_arm_flags;
+        case INDEX_op_arm_flags_i64:
+            opc_new = op->args[5] & TCG_ARM_FLAGS_SUB ? INDEX_op_sub_i64 : INDEX_op_add_i64;
+        do_arm_flags:
+            nb_iargs = 2;
+            nb_oargs = 3;
+            /* Of several instructions that set the flags in a row, only
+               the last one does it for something.  */
+            if (arg_temp(op->args[0])->state == TS_DEAD && arg_temp(op->args[1])->state == TS_DEAD) {
+                if (arg_temp(op->args[2])->state == TS_DEAD) {
+                    goto do_remove;
+                }
+                if (opc == INDEX_op_arm_flags_i32 || !(op->args[5] & TCG_ARM_FLAGS_32)) {
+                    op->opc = opc = opc_new;
+                    def = &s->tcg_op_defs[opc];
+                    op->args[0] = op->args[2];
+                    op->args[1] = op->args[3];
+                    op->args[2] = op->args[4];
+                    nb_oargs = 1;
+                }
+            }
+            goto do_not_remove;
+
         case INDEX_op_mulu2_i32:
             opc_new = INDEX_op_mul_i32;
             opc_new2 = INDEX_op_muluh_i32;
@@ -2569,7 +2593,7 @@ static void liveness_pass_1(TCGContext *s)
             /* Test if the operation can be removed because all
                its outputs are dead. We assume that nb_oargs == 0
                implies side effects */
-            if (!(def->flags & (TCG_OPF_SIDE_EFFECTS | TCG_OPF_STATUS | TCG_OPF_ARM_FLAGS)) && nb_oargs != 0) {
+            if (!(def->flags & (TCG_OPF_SIDE_EFFECTS | TCG_OPF_STATUS)) && nb_oargs != 0) {
                 for (i = 0; i < nb_oargs; i++) {
                     if (arg_temp(op->args[i])->state != TS_DEAD) {
                         goto do_not_remove;
@@ -2600,16 +2624,6 @@ static void liveness_pass_1(TCGContext *s)
                 ts->state = TS_DEAD;
                 la_reset_pref(s, ts);
                 la_meet(s, &sets, ts);
-            }
-
-            if (def->flags & TCG_OPF_ARM_FLAGS) {
-                /* The last use before this one frees their registers then */
-                for (i = 0; i < TCG_ARM_FLAGS_COUNT; i++) {
-                    ts = tcg_arm_flag(s, i);
-                    ts->state = TS_DEAD;
-                    la_reset_pref(s, ts);
-                    la_meet(s, &sets, ts);
-                }
             }
 
             /* If end of basic block, update.  */
