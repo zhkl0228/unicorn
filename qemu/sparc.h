@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_sparc
 #define resume_all_vcpus resume_all_vcpus_sparc
 #define vm_start vm_start_sparc
-#define address_space_dispatch_compact address_space_dispatch_compact_sparc
 #define flatview_translate flatview_translate_sparc
 #define flatview_copy flatview_copy_sparc
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_sparc
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_sparc
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_sparc
 #define flatview_add_to_dispatch flatview_add_to_dispatch_sparc
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_sparc
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_sparc
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_sparc
 #define qemu_ram_get_offset qemu_ram_get_offset_sparc
 #define qemu_ram_get_used_length qemu_ram_get_used_length_sparc
@@ -127,6 +128,7 @@
 #define memory_map memory_map_sparc
 #define memory_map_io memory_map_io_sparc
 #define memory_map_part memory_map_part_sparc
+#define memory_remove memory_remove_sparc
 #define memory_map_ptr memory_map_ptr_sparc
 #define memory_cow memory_cow_sparc
 #define memory_transaction_commit memory_transaction_commit_sparc
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_sparc
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_sparc
 #define tlb_flush tlb_flush_sparc
+#define tlb_flush_phys_range tlb_flush_phys_range_sparc
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_sparc
 #define tlb_flush_all_cpus tlb_flush_all_cpus_sparc
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_sparc
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_sparc
 #define tb_flush_jmp_cache tb_flush_jmp_cache_sparc
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_sparc
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_sparc
 #define translator_loop_temp_check translator_loop_temp_check_sparc
 #define translator_loop translator_loop_sparc
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_sparc

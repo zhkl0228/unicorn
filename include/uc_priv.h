@@ -154,6 +154,7 @@ typedef void (*uc_softfloat_initialize)(void);
 
 // tcg flush softmmu tlb
 typedef void (*uc_tcg_flush_tlb)(struct uc_struct *uc);
+typedef void (*uc_tcg_flush_tlb_range)(struct uc_struct *uc, uint64_t address, uint64_t size);
 
 // Invalidate the TB at given address
 typedef void (*uc_invalidate_tb_t)(struct uc_struct *uc, uint64_t start,
@@ -317,6 +318,7 @@ struct uc_struct {
     uc_memory_filter_t memory_filter_subregions;
     uc_flatview_copy_t flatview_copy;
     uc_args_uc_region_part_t memory_map_part;
+    uc_mem_unmap_t memory_remove;
     uc_mem_unmap_t memory_unmap;
     uc_mem_transaction_t memory_transaction_begin;
     uc_mem_transaction_t memory_transaction_commit;
@@ -327,6 +329,7 @@ struct uc_struct {
     uc_target_page_init target_page;
     uc_softfloat_initialize softfloat_initialize;
     uc_tcg_flush_tlb tcg_flush_tlb;
+    uc_tcg_flush_tlb_range tcg_flush_tlb_range;
     uc_invalidate_tb_t uc_invalidate_tb;
     uc_gen_tb_t uc_gen_tb;
     uc_tb_flush_t tb_flush;
@@ -348,8 +351,6 @@ struct uc_struct {
     MemoryRegion *system_io;        // qemu/exec.c
     MemoryRegion io_mem_unassigned; // qemu/exec.c
     RAMList ram_list;               // qemu/exec.c
-    /* qemu/exec.c */
-    unsigned int alloc_hint;
     /* qemu/exec-vary.c */
     TargetPageBits *init_target_page;
     int target_bits; // User defined page bits by uc_ctl

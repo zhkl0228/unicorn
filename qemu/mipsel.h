@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_mipsel
 #define resume_all_vcpus resume_all_vcpus_mipsel
 #define vm_start vm_start_mipsel
-#define address_space_dispatch_compact address_space_dispatch_compact_mipsel
 #define flatview_translate flatview_translate_mipsel
 #define flatview_copy flatview_copy_mipsel
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_mipsel
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_mipsel
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_mipsel
 #define flatview_add_to_dispatch flatview_add_to_dispatch_mipsel
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_mipsel
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_mipsel
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_mipsel
 #define qemu_ram_get_offset qemu_ram_get_offset_mipsel
 #define qemu_ram_get_used_length qemu_ram_get_used_length_mipsel
@@ -127,6 +128,7 @@
 #define memory_map memory_map_mipsel
 #define memory_map_io memory_map_io_mipsel
 #define memory_map_part memory_map_part_mipsel
+#define memory_remove memory_remove_mipsel
 #define memory_map_ptr memory_map_ptr_mipsel
 #define memory_cow memory_cow_mipsel
 #define memory_transaction_commit memory_transaction_commit_mipsel
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_mipsel
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_mipsel
 #define tlb_flush tlb_flush_mipsel
+#define tlb_flush_phys_range tlb_flush_phys_range_mipsel
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_mipsel
 #define tlb_flush_all_cpus tlb_flush_all_cpus_mipsel
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_mipsel
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_mipsel
 #define tb_flush_jmp_cache tb_flush_jmp_cache_mipsel
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_mipsel
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_mipsel
 #define translator_loop_temp_check translator_loop_temp_check_mipsel
 #define translator_loop translator_loop_mipsel
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_mipsel

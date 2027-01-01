@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_riscv64
 #define resume_all_vcpus resume_all_vcpus_riscv64
 #define vm_start vm_start_riscv64
-#define address_space_dispatch_compact address_space_dispatch_compact_riscv64
 #define flatview_translate flatview_translate_riscv64
 #define flatview_copy flatview_copy_riscv64
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_riscv64
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_riscv64
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_riscv64
 #define flatview_add_to_dispatch flatview_add_to_dispatch_riscv64
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_riscv64
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_riscv64
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_riscv64
 #define qemu_ram_get_offset qemu_ram_get_offset_riscv64
 #define qemu_ram_get_used_length qemu_ram_get_used_length_riscv64
@@ -127,6 +128,7 @@
 #define memory_map memory_map_riscv64
 #define memory_map_io memory_map_io_riscv64
 #define memory_map_part memory_map_part_riscv64
+#define memory_remove memory_remove_riscv64
 #define memory_map_ptr memory_map_ptr_riscv64
 #define memory_cow memory_cow_riscv64
 #define memory_transaction_commit memory_transaction_commit_riscv64
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_riscv64
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_riscv64
 #define tlb_flush tlb_flush_riscv64
+#define tlb_flush_phys_range tlb_flush_phys_range_riscv64
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_riscv64
 #define tlb_flush_all_cpus tlb_flush_all_cpus_riscv64
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_riscv64
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_riscv64
 #define tb_flush_jmp_cache tb_flush_jmp_cache_riscv64
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_riscv64
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_riscv64
 #define translator_loop_temp_check translator_loop_temp_check_riscv64
 #define translator_loop translator_loop_riscv64
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_riscv64

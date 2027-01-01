@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_s390x
 #define resume_all_vcpus resume_all_vcpus_s390x
 #define vm_start vm_start_s390x
-#define address_space_dispatch_compact address_space_dispatch_compact_s390x
 #define flatview_translate flatview_translate_s390x
 #define flatview_copy flatview_copy_s390x
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_s390x
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_s390x
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_s390x
 #define flatview_add_to_dispatch flatview_add_to_dispatch_s390x
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_s390x
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_s390x
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_s390x
 #define qemu_ram_get_offset qemu_ram_get_offset_s390x
 #define qemu_ram_get_used_length qemu_ram_get_used_length_s390x
@@ -127,6 +128,7 @@
 #define memory_map memory_map_s390x
 #define memory_map_io memory_map_io_s390x
 #define memory_map_part memory_map_part_s390x
+#define memory_remove memory_remove_s390x
 #define memory_map_ptr memory_map_ptr_s390x
 #define memory_cow memory_cow_s390x
 #define memory_transaction_commit memory_transaction_commit_s390x
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_s390x
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_s390x
 #define tlb_flush tlb_flush_s390x
+#define tlb_flush_phys_range tlb_flush_phys_range_s390x
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_s390x
 #define tlb_flush_all_cpus tlb_flush_all_cpus_s390x
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_s390x
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_s390x
 #define tb_flush_jmp_cache tb_flush_jmp_cache_s390x
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_s390x
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_s390x
 #define translator_loop_temp_check translator_loop_temp_check_s390x
 #define translator_loop translator_loop_s390x
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_s390x

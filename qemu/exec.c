@@ -45,42 +45,32 @@
 #include "qemu/rcu_queue.h"
 #include "uc_priv.h"
 
-typedef struct PhysPageEntry PhysPageEntry;
+/* The whole pages that a section covers */
+typedef struct PhysPageRange {
+    hwaddr begin;
+    hwaddr last;
+    uint32_t section; /* index into the sections */
+} PhysPageRange;
 
-struct PhysPageEntry {
-    /* How many bits skip to next level (in units of L2_SIZE). 0 for a leaf. */
-    uint32_t skip : 6;
-     /* index into phys_sections (!skip) or phys_map_nodes (skip) */
-    uint32_t ptr : 26;
-};
+#define PHYS_SECTION_NIL UINT32_MAX
 
-#define PHYS_MAP_NODE_NIL (((uint32_t)~0) >> 6)
-
-/* Size of the L2 (and L3, etc) page tables.  */
-#define ADDR_SPACE_BITS 64
-
-#define P_L2_BITS 9
-#define P_L2_SIZE (1 << P_L2_BITS)
-
-#define P_L2_LEVELS (((ADDR_SPACE_BITS - TARGET_PAGE_BITS - 1) / P_L2_BITS) + 1)
-
-typedef PhysPageEntry Node[P_L2_SIZE];
-
+/*
+ * Unidbg: the ranges in the order of their addresses. QEMU has a tree here, which it builds as a whole for each change
+ * of the map. A range comes and goes in place, and the other sections keep their index meanwhile, which the TLB has.
+ */
 typedef struct PhysPageMap {
     unsigned sections_nb;
     unsigned sections_nb_alloc;
-    unsigned nodes_nb;
-    unsigned nodes_nb_alloc;
-    Node *nodes;
+    /* the first section that is not in use, which has the next one as its offset_within_region */
+    uint32_t sections_free;
+    unsigned ranges_nb;
+    unsigned ranges_nb_alloc;
+    PhysPageRange *ranges;
     MemoryRegionSection *sections;
 } PhysPageMap;
 
 struct AddressSpaceDispatch {
     MemoryRegionSection *mru_section;
-    /* This is a multi-level map on the physical address space.
-     * The bottom level has pointers to MemoryRegionSections.
-     */
-    PhysPageEntry phys_map;
     PhysPageMap map;
     struct uc_struct *uc;
 };
@@ -100,146 +90,33 @@ static void tcg_commit(MemoryListener *listener);
 
 
 
-static void phys_map_node_reserve(AddressSpaceDispatch *d, PhysPageMap *map, unsigned nodes)
+/* The position of the range that has the address, or else of the one behind it */
+static unsigned phys_page_range_index(const PhysPageMap *map, hwaddr addr)
 {
-    if (map->nodes_nb + nodes > map->nodes_nb_alloc) {
-        map->nodes_nb_alloc = MAX(d->uc->alloc_hint, map->nodes_nb + nodes);
-        map->nodes = g_renew(Node, map->nodes, map->nodes_nb_alloc);
-        d->uc->alloc_hint = map->nodes_nb_alloc;
-    }
-}
+    unsigned left = 0, right = map->ranges_nb;
 
-static uint32_t phys_map_node_alloc(PhysPageMap *map, bool leaf)
-{
-    unsigned i;
-    uint32_t ret;
-    PhysPageEntry e;
-    PhysPageEntry *p;
-
-    ret = map->nodes_nb++;
-    p = map->nodes[ret];
-    assert(ret != PHYS_MAP_NODE_NIL);
-    assert(ret != map->nodes_nb_alloc);
-
-    e.skip = leaf ? 0 : 1;
-    e.ptr = leaf ? PHYS_SECTION_UNASSIGNED : PHYS_MAP_NODE_NIL;
-    for (i = 0; i < P_L2_SIZE; ++i) {
-        memcpy(&p[i], &e, sizeof(e));
-    }
-    return ret;
-}
-
-static void phys_page_set_level(PhysPageMap *map, PhysPageEntry *lp,
-                                hwaddr *index, uint64_t *nb, uint32_t leaf,
-                                int level)
-{
-    PhysPageEntry *p;
-    hwaddr step = (hwaddr)1 << (level * P_L2_BITS);
-
-    if (lp->skip && lp->ptr == PHYS_MAP_NODE_NIL) {
-        lp->ptr = phys_map_node_alloc(map, level == 0);
-    }
-    p = map->nodes[lp->ptr];
-    lp = &p[(*index >> (level * P_L2_BITS)) & (P_L2_SIZE - 1)];
-
-    while (*nb && lp < &p[P_L2_SIZE]) {
-        if ((*index & (step - 1)) == 0 && *nb >= step) {
-            lp->skip = 0;
-            lp->ptr = leaf;
-            *index += step;
-            *nb -= step;
+    while (left < right) {
+        unsigned mid = left + (right - left) / 2;
+        if (map->ranges[mid].last < addr) {
+            left = mid + 1;
         } else {
-            phys_page_set_level(map, lp, index, nb, leaf, level - 1);
-        }
-        ++lp;
-    }
-}
-
-static void phys_page_set(AddressSpaceDispatch *d,
-                          hwaddr index, uint64_t nb,
-                          uint32_t leaf)
-{
-#ifdef TARGET_ARM
-    struct uc_struct *uc = d->uc;
-#endif
-    /* Wildly overreserve - it doesn't matter much. */
-    phys_map_node_reserve(d, &d->map, 3 * P_L2_LEVELS);
-
-    phys_page_set_level(&d->map, &d->phys_map, &index, &nb, leaf, P_L2_LEVELS - 1);
-}
-
-/* Compact a non leaf page entry. Simply detect that the entry has a single child,
- * and update our entry so we can skip it and go directly to the destination.
- */
-static void phys_page_compact(struct uc_struct *uc, PhysPageEntry *lp, Node *nodes,
-                              int level)
-{
-    unsigned valid_ptr = P_L2_SIZE;
-    int valid = 0;
-    PhysPageEntry *p;
-    int i;
-
-    if (lp->ptr == PHYS_MAP_NODE_NIL) {
-        return;
-    }
-
-    /* Track the same radix level as phys_page_find, including compressed
-     * edges. Terminal nodes contain P_L2_SIZE leaf section entries (even
-     * holes use PHYS_SECTION_UNASSIGNED), so their scan cannot recurse or
-     * find a single child. Leave those already compact nodes untouched. */
-    level -= lp->skip;
-    if (level == 0) {
-        return;
-    }
-
-    p = nodes[lp->ptr];
-    for (i = 0; i < P_L2_SIZE; i++) {
-        if (p[i].ptr == PHYS_MAP_NODE_NIL) {
-            continue;
-        }
-
-        valid_ptr = i;
-        valid++;
-        if (p[i].skip) {
-            phys_page_compact(uc, &p[i], nodes, level);
+            right = mid;
         }
     }
-
-    /* We can only compress if there's only one child. */
-    if (valid != 1) {
-        return;
-    }
-
-    assert(valid_ptr < P_L2_SIZE);
-
-    /* Don't compress if it won't fit in the # of bits we have. */
-    if (P_L2_LEVELS >= (1 << 6) &&
-        lp->skip + p[valid_ptr].skip >= (1 << 6)) {
-        return;
-    }
-
-    lp->ptr = p[valid_ptr].ptr;
-    if (!p[valid_ptr].skip) {
-        /* If our only child is a leaf, make this a leaf. */
-        /* By design, we should have made this node a leaf to begin with so we
-         * should never reach here.
-         * But since it's so simple to handle this, let's do it just in case we
-         * change this rule.
-         */
-        lp->skip = 0;
-    } else {
-        lp->skip += p[valid_ptr].skip;
-    }
+    return left;
 }
 
-void address_space_dispatch_compact(AddressSpaceDispatch *d)
+static void phys_page_set(PhysPageMap *map, hwaddr begin, hwaddr size, uint32_t section)
 {
-#ifdef TARGET_ARM
-    struct uc_struct *uc = d->uc;
-#endif
-    if (d->phys_map.skip) {
-        phys_page_compact(d->uc, &d->phys_map, d->map.nodes, P_L2_LEVELS);
+    unsigned i = phys_page_range_index(map, begin);
+
+    if (map->ranges_nb == map->ranges_nb_alloc) {
+        map->ranges_nb_alloc = MAX(map->ranges_nb_alloc * 2, 16);
+        map->ranges = g_renew(PhysPageRange, map->ranges, map->ranges_nb_alloc);
     }
+    memmove(&map->ranges[i + 1], &map->ranges[i], (map->ranges_nb - i) * sizeof(PhysPageRange));
+    map->ranges[i] = (PhysPageRange) { .begin = begin, .last = begin + size - 1, .section = section };
+    map->ranges_nb++;
 }
 
 static inline bool section_covers_addr(const MemoryRegionSection *section,
@@ -255,27 +132,14 @@ static inline bool section_covers_addr(const MemoryRegionSection *section,
 
 static MemoryRegionSection *phys_page_find(AddressSpaceDispatch *d, hwaddr addr)
 {
-#ifdef TARGET_ARM
-    struct uc_struct *uc = d->uc;
-#endif
-    PhysPageEntry lp = d->phys_map, *p;
-    Node *nodes = d->map.nodes;
-    MemoryRegionSection *sections = d->map.sections;
-    hwaddr index = addr >> TARGET_PAGE_BITS;
-    int i;
+    PhysPageMap *map = &d->map;
+    unsigned i = phys_page_range_index(map, addr);
 
-    for (i = P_L2_LEVELS; lp.skip && (i -= lp.skip) >= 0;) {
-        if (lp.ptr == PHYS_MAP_NODE_NIL) {
-            return &sections[PHYS_SECTION_UNASSIGNED];
-        }
-        p = nodes[lp.ptr];
-        lp = p[(index >> (i * P_L2_BITS)) & (P_L2_SIZE - 1)];
-    }
-
-    if (section_covers_addr(&sections[lp.ptr], addr)) {
-        return &sections[lp.ptr];
+    if (i < map->ranges_nb && map->ranges[i].begin <= addr &&
+        section_covers_addr(&map->sections[map->ranges[i].section], addr)) {
+        return &map->sections[map->ranges[i].section];
     } else {
-        return &sections[PHYS_SECTION_UNASSIGNED];
+        return &map->sections[PHYS_SECTION_UNASSIGNED];
     }
 }
 
@@ -831,8 +695,14 @@ static void *(*phys_mem_alloc)(struct uc_struct *uc, size_t size, uint64_t *alig
 static uint32_t phys_section_add(struct uc_struct *uc, PhysPageMap *map,
                                  MemoryRegionSection *section)
 {
-    /* The physical section number has to fit in PhysPageEntry.ptr. */
-    assert(map->sections_nb < PHYS_MAP_NODE_NIL);
+    if (map->sections_free != PHYS_SECTION_NIL) {
+        uint32_t index = map->sections_free;
+        map->sections_free = map->sections[index].offset_within_region;
+        map->sections[index] = *section;
+        return index;
+    }
+
+    assert(map->sections_nb < PHYS_SECTION_NIL);
 
     if (map->sections_nb == map->sections_nb_alloc) {
         map->sections_nb_alloc = MAX(map->sections_nb_alloc * 2, 16);
@@ -861,7 +731,7 @@ static void phys_sections_free(PhysPageMap *map)
         phys_section_destroy(section->mr);
     }
     g_free(map->sections);
-    g_free(map->nodes);
+    g_free(map->ranges);
 }
 
 static void register_subpage(struct uc_struct *uc, FlatView *fv, MemoryRegionSection *section)
@@ -883,7 +753,7 @@ static void register_subpage(struct uc_struct *uc, FlatView *fv, MemoryRegionSec
         subpage = subpage_init(uc, fv, base);
         subsection.fv = fv;
         subsection.mr = &subpage->iomem;
-        phys_page_set(d, base >> TARGET_PAGE_BITS, 1,
+        phys_page_set(&d->map, base, TARGET_PAGE_SIZE,
                       phys_section_add(uc, &d->map, &subsection));
     } else {
         subpage = container_of(existing->mr, subpage_t, iomem);
@@ -901,11 +771,10 @@ static void register_multipage(struct uc_struct *uc, FlatView *fv,
     AddressSpaceDispatch *d = flatview_to_dispatch(fv);
     hwaddr start_addr = section->offset_within_address_space;
     uint32_t section_index = phys_section_add(uc, &d->map, section);
-    uint64_t num_pages = int128_get64(int128_rshift(section->size,
-                                                    TARGET_PAGE_BITS));
 
-    assert(num_pages);
-    phys_page_set(d, start_addr >> TARGET_PAGE_BITS, num_pages, section_index);
+    d->mru_section = NULL; /* the sections may have moved */
+    /* the size of all there is of the address space becomes 0 here, and its last address is right then */
+    phys_page_set(&d->map, start_addr, int128_getlo(section->size), section_index);
 }
 
 /*
@@ -951,6 +820,41 @@ void flatview_add_to_dispatch(struct uc_struct *uc, FlatView *fv, MemoryRegionSe
 
     /* register last subpage */
     register_subpage(uc, fv, &remain);
+}
+
+static PhysPageRange *flatview_dispatch_range(FlatView *fv, hwaddr addr)
+{
+    AddressSpaceDispatch *d = flatview_to_dispatch(fv);
+    PhysPageRange *range = &d->map.ranges[phys_page_range_index(&d->map, addr)];
+
+    assert(range->begin == addr);
+    return range;
+}
+
+/* Unidbg: for a change of the view in place, flatview_add_to_dispatch() of whole pages is the other direction */
+void flatview_remove_from_dispatch(struct uc_struct *uc, FlatView *fv, hwaddr addr)
+{
+    AddressSpaceDispatch *d = flatview_to_dispatch(fv);
+    PhysPageMap *map = &d->map;
+    PhysPageRange *range = flatview_dispatch_range(fv, addr);
+    uint32_t index = range->section;
+
+    map->sections[index] = (MemoryRegionSection) {
+        .fv = fv,
+        .mr = &uc->io_mem_unassigned,
+        .offset_within_region = map->sections_free,
+    };
+    map->sections_free = index;
+    d->mru_section = NULL;
+    map->ranges_nb--;
+    memmove(range, range + 1, (char *)&map->ranges[map->ranges_nb] - (char *)range);
+}
+
+void flatview_set_dispatch_readonly(FlatView *fv, hwaddr addr, bool readonly)
+{
+    AddressSpaceDispatch *d = flatview_to_dispatch(fv);
+
+    d->map.sections[flatview_dispatch_range(fv, addr)->section].readonly = readonly;
 }
 
 /* Allocate space within the ram_addr_t space: the smallest gap between the
@@ -1154,14 +1058,29 @@ RAMBlock *qemu_ram_alloc_from_ptr(struct uc_struct *uc, ram_addr_t size, void *h
 }
 
 /*
- * Unidbg: a block for a part of the memory of another one that goes away. The host memory is freed with the last of
- * its parts, unless the user of unicorn has given it.
+ * Unidbg: a block for a part of the memory of another one that goes away, whose parts come one after another. They
+ * keep the offsets, so that what has been translated from the memory remains right. The host memory is freed with the
+ * last of its parts, unless the user of unicorn has given it.
  */
 RAMBlock *qemu_ram_alloc_part(struct uc_struct *uc, RAMBlock *block, ram_addr_t offset, ram_addr_t size,
                               MemoryRegion *mr)
 {
-    RAMBlock *part = qemu_ram_alloc_from_ptr(uc, size, block->host + offset, mr);
+    RAMBlock *part = g_malloc0(sizeof(*part));
 
+    part->mr = mr;
+    part->used_length = size;
+    part->max_length = size;
+    part->page_size = block->page_size;
+    part->host = block->host + offset;
+    part->flags = RAM_PREALLOC;
+    part->offset = block->offset + offset;
+    QLIST_INSERT_BEFORE(block, part, next);
+    uc->ram_list.mru_block = NULL;
+    if (!QLIST_NEXT(block, next)) {
+        uc->ram_list.last_block = part;
+    }
+
+    block->split = true;
     if (!(block->flags & RAM_PREALLOC)) {
         block->shared = g_new(RAMShared, 1);
         block->shared->host = block->host;
@@ -1172,7 +1091,6 @@ RAMBlock *qemu_ram_alloc_part(struct uc_struct *uc, RAMBlock *block, ram_addr_t 
     if (block->shared) {
         part->shared = block->shared;
         part->shared->users++;
-        block->split = true;
     }
     return part;
 }
@@ -1213,8 +1131,10 @@ void qemu_ram_free(struct uc_struct *uc, RAMBlock *block)
 
     QLIST_REMOVE_RCU(block, next);
     uc->ram_list.mru_block = NULL;
-    uc->ram_list.freed = true;
-    uc->ram_list.last_block = NULL;
+    if (!block->split) { /* its parts are in its place */
+        uc->ram_list.freed = true;
+        uc->ram_list.last_block = NULL;
+    }
     /* Write list before version */
     //smp_wmb();
     // call_rcu(block, reclaim_ramblock, rcu);
@@ -1491,6 +1411,8 @@ static void io_mem_init(struct uc_struct *uc)
 AddressSpaceDispatch *address_space_dispatch_new(struct uc_struct *uc, FlatView *fv)
 {
     AddressSpaceDispatch *d = g_new0(AddressSpaceDispatch, 1);
+
+    d->map.sections_free = PHYS_SECTION_NIL;
 #ifndef NDEBUG
     uint32_t n;
 
@@ -1500,7 +1422,6 @@ AddressSpaceDispatch *address_space_dispatch_new(struct uc_struct *uc, FlatView 
     dummy_section(uc, &d->map, fv, &(uc->io_mem_unassigned));
 #endif
 
-    d->phys_map  = (PhysPageEntry) { .ptr = PHYS_MAP_NODE_NIL, .skip = 1 };
     d->uc = uc;
 
     return d;
@@ -1518,7 +1439,7 @@ void address_space_dispatch_clear(AddressSpaceDispatch *d)
         }
     }
     g_free(d->map.sections);
-    g_free(d->map.nodes);
+    g_free(d->map.ranges);
     g_free(d);
 }
 

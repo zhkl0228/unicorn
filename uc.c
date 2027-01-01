@@ -319,8 +319,6 @@ uc_err uc_open(uc_arch arch, uc_mode mode, uc_engine **result)
             return UC_ERR_NOMEM;
         }
 
-        /* qemu/exec.c: phys_map_node_reserve() */
-        uc->alloc_hint = 16;
         uc->errnum = UC_ERR_OK;
         uc->arch = arch;
         uc->mode = mode;
@@ -982,14 +980,11 @@ uc_err uc_mem_write(uc_engine *uc, uint64_t address, const void *_bytes,
                     mr->container == uc->system_memory &&
                     QTAILQ_EMPTY(&mr->subregions) && uc->snapshot_level == 0 &&
                     uc->write_mem_host != NULL) {
-                    // Preserve TLB/jump-cache effects without rebuilding an
-                    // unchanged FlatView. Keep ordinary writable access intact.
+                    // The map does not change for this, and the TLB has the
+                    // address of the memory that is written here.
                     len = memory_region_len(uc, mr, address, size - count);
-                    uc->tcg_flush_tlb(uc);
-                    bool written = uc->write_mem_host(&uc->address_space_memory,
-                                                       address, bytes, len);
-                    uc->tcg_flush_tlb(uc);
-                    if (!written) {
+                    if (!uc->write_mem_host(&uc->address_space_memory,
+                                            address, bytes, len)) {
                         break;
                     }
                     count += len;
@@ -1632,7 +1627,7 @@ static MemoryRegion *split_region(struct uc_struct *uc, MemoryRegion *mr,
     starts[2] = MIN(address + size, end);
     starts[3] = end;
 
-    uc->memory_unmap(uc, mr);
+    uc->memory_remove(uc, mr);
     for (i = 0; i < 3; i++) {
         if (starts[i] < starts[i + 1]) {
             sections[i] = uc->memory_map_part(uc, mr, starts[i],
@@ -1703,8 +1698,10 @@ uc_err uc_mem_protect(struct uc_struct *uc, uint64_t address, uint64_t size,
     while (count < size) {
         mr = uc->memory_mapping(uc, addr);
         len = memory_region_len(uc, mr, addr, size - count);
-        if (mr->ram) {
-            // Unidbg: the view of the memory is built once for the split and the permissions
+        if (mr->ram && mr->perms == perms && mr->readonly == ((perms & UC_PROT_WRITE) == 0)) {
+            // Unidbg: no change, so there is no need to split the region
+        } else if (mr->ram) {
+            // Unidbg: the view of the memory is built once for the split and the permissions, unless it changes in place
             uc->memory_transaction_begin(uc);
             mr = split_region(uc, mr, addr, len);
             if (mr == NULL) {
@@ -1742,7 +1739,7 @@ uc_err uc_mem_protect(struct uc_struct *uc, uint64_t address, uint64_t size,
     // Unidbg: the translated code reads what the TLB has without another look at the permissions, and only a change of
     // the write permission flushes it above
     if (revoked) {
-        uc->tcg_flush_tlb(uc);
+        uc->tcg_flush_tlb_range(uc, address, size);
     }
 
     // if EXEC permission is removed, then quit TB and continue at the same

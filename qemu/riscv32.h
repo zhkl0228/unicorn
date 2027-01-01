@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_riscv32
 #define resume_all_vcpus resume_all_vcpus_riscv32
 #define vm_start vm_start_riscv32
-#define address_space_dispatch_compact address_space_dispatch_compact_riscv32
 #define flatview_translate flatview_translate_riscv32
 #define flatview_copy flatview_copy_riscv32
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_riscv32
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_riscv32
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_riscv32
 #define flatview_add_to_dispatch flatview_add_to_dispatch_riscv32
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_riscv32
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_riscv32
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_riscv32
 #define qemu_ram_get_offset qemu_ram_get_offset_riscv32
 #define qemu_ram_get_used_length qemu_ram_get_used_length_riscv32
@@ -127,6 +128,7 @@
 #define memory_map memory_map_riscv32
 #define memory_map_io memory_map_io_riscv32
 #define memory_map_part memory_map_part_riscv32
+#define memory_remove memory_remove_riscv32
 #define memory_map_ptr memory_map_ptr_riscv32
 #define memory_cow memory_cow_riscv32
 #define memory_transaction_commit memory_transaction_commit_riscv32
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_riscv32
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_riscv32
 #define tlb_flush tlb_flush_riscv32
+#define tlb_flush_phys_range tlb_flush_phys_range_riscv32
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_riscv32
 #define tlb_flush_all_cpus tlb_flush_all_cpus_riscv32
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_riscv32
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_riscv32
 #define tb_flush_jmp_cache tb_flush_jmp_cache_riscv32
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_riscv32
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_riscv32
 #define translator_loop_temp_check translator_loop_temp_check_riscv32
 #define translator_loop translator_loop_riscv32
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_riscv32

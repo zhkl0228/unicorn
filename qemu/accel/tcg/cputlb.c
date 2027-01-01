@@ -70,6 +70,9 @@ QEMU_BUILD_BUG_ON(sizeof(target_ulong) > sizeof(run_on_cpu_data));
 QEMU_BUILD_BUG_ON(NB_MMU_MODES > 16);
 #define ALL_MMUIDX_BITS ((1 << NB_MMU_MODES) - 1)
 
+/* The bits of an address that are the index of its entry in the largest table, see tlb_index() */
+#define TLB_INDEX_BITS (((1ULL << CPU_TLB_DYN_MAX_BITS) - 1) << TARGET_PAGE_BITS)
+
 static inline size_t tlb_n_entries(CPUTLBDescFast *fast)
 {
     return (fast->mask >> CPU_TLB_ENTRY_BITS) + 1;
@@ -302,6 +305,10 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
 
     cpu_tb_jmp_cache_clear(cpu);
 
+    if (all_dirty == 0) {
+        env_tlb(env)->c.scattered = false;
+    }
+
     if (to_clean == ALL_MMUIDX_BITS) {
         env_tlb(env)->c.full_flush_count = env_tlb(env)->c.full_flush_count + 1;
     } else {
@@ -369,6 +376,64 @@ static inline bool tlb_entry_is_empty(const CPUTLBEntry *te)
     return te->addr_read == -1 && te->addr_write == -1 && te->addr_code == -1;
 }
 
+static inline bool tlb_flush_entry_of(CPUTLBEntry *entry, hwaddr address, hwaddr size)
+{
+    if (!tlb_entry_is_empty(entry) && entry->paddr - address < size) {
+        memset(entry, -1, sizeof(*entry));
+        return true;
+    }
+    return false;
+}
+
+/*
+ * Unidbg: flushes the pages of a physical range, whatever the virtual addresses are that lead there. A change of the
+ * map of the memory needs no more than that, and what a flush of all leaves to do again costs more than the change.
+ */
+void tlb_flush_phys_range(CPUState *cpu, hwaddr address, hwaddr size)
+{
+#ifdef TARGET_ARM
+    struct uc_struct *uc = cpu->uc;
+#endif
+    CPUArchState *env = cpu->env_ptr;
+    CPUTLB *tlb = env_tlb(env);
+    hwaddr pages = size >> TARGET_PAGE_BITS, i;
+    uint16_t work;
+
+    for (work = tlb->c.dirty; work != 0; work &= work - 1) {
+        int mmu_idx = ctz32(work);
+        CPUTLBDesc *desc = &tlb->d[mmu_idx];
+        size_t n = tlb_n_entries(&tlb->f[mmu_idx]);
+
+        /* only a flush of all makes a table larger, and one that is nearly full needs it */
+        if (desc->n_used_entries * 100 / n > 70 && n < 1ULL << CPU_TLB_DYN_MAX_BITS) {
+            tlb_flush(cpu);
+            return;
+        }
+
+        if (tlb->c.scattered || pages >= n) {
+            for (i = 0; i < n; i++) {
+                desc->n_used_entries -= tlb_flush_entry_of(&tlb->f[mmu_idx].table[i], address, size);
+            }
+        } else {
+            for (i = 0; i < pages; i++) {
+                CPUTLBEntry *entry = tlb_entry(env, mmu_idx, address + (i << TARGET_PAGE_BITS));
+                desc->n_used_entries -= tlb_flush_entry_of(entry, address, size);
+            }
+        }
+        for (i = 0; i < CPU_VTLB_SIZE; i++) {
+            tlb_flush_entry_of(&desc->vtable[i], address, size);
+        }
+    }
+
+    if (tlb->c.scattered || pages > 8) {
+        cpu_tb_jmp_cache_clear(cpu);
+    } else {
+        for (i = 0; i < pages; i++) {
+            tb_flush_jmp_cache(cpu, address + (i << TARGET_PAGE_BITS));
+        }
+    }
+}
+
 /* Called with tlb_c.lock held */
 static inline bool tlb_flush_entry_locked(struct uc_struct *uc, CPUTLBEntry *tlb_entry,
                                           target_ulong page)
@@ -388,10 +453,9 @@ static inline void tlb_flush_vtlb_page_locked(CPUArchState *env, int mmu_idx,
     int k;
 
     // assert_cpu_is_self(env_cpu(env));
+    /* Unidbg: tlb_n_used_entries_dec() was for these when they left the main table, and another one goes below 0 */
     for (k = 0; k < CPU_VTLB_SIZE; k++) {
-        if (tlb_flush_entry_locked(env->uc, &d->vtable[k], page)) {
-            tlb_n_used_entries_dec(env, mmu_idx);
-        }
+        tlb_flush_entry_locked(env->uc, &d->vtable[k], page);
     }
 }
 
@@ -900,6 +964,7 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
 
     /* Note that the tlb is no longer clean.  */
     tlb->c.dirty |= 1 << mmu_idx;
+    tlb->c.scattered |= ((vaddr_page ^ paddr_page) & TLB_INDEX_BITS) != 0;
 
     /* Make sure there's no cached translation for the new page.  */
     tlb_flush_vtlb_page_locked(env, mmu_idx, vaddr_page);
@@ -915,7 +980,6 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
         /* Evict the old entry into the victim tlb.  */
         copy_tlb_helper_locked(tv, te);
         desc->viotlb[vidx] = desc->iotlb[index];
-        tlb_n_used_entries_dec(env, mmu_idx);
     }
 
     /* refill the tlb */
@@ -978,8 +1042,14 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
         }
     }
 
+    /* Unidbg: neither an entry that is written again nor a blank one is one more */
+    if (!tlb_entry_is_empty(te)) {
+        tlb_n_used_entries_dec(env, mmu_idx);
+    }
     copy_tlb_helper_locked(te, &tn);
-    tlb_n_used_entries_inc(env, mmu_idx);
+    if (!tlb_entry_is_empty(te)) {
+        tlb_n_used_entries_inc(env, mmu_idx);
+    }
 }
 
 /* Add a new TLB entry, but without specifying the memory
@@ -1115,6 +1185,9 @@ static bool victim_tlb_hit(CPUArchState *env, size_t mmu_idx, size_t index,
             /* Found entry in victim tlb, swap tlb and iotlb.  */
             CPUTLBEntry tmptlb, *tlb = &env_tlb(env)->f[mmu_idx].table[index];
 
+            if (tlb_entry_is_empty(tlb)) {
+                tlb_n_used_entries_inc(env, mmu_idx);
+            }
             copy_tlb_helper_locked(&tmptlb, tlb);
             copy_tlb_helper_locked(tlb, vtlb);
             copy_tlb_helper_locked(vtlb, &tmptlb);

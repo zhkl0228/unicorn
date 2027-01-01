@@ -53,7 +53,6 @@ qemu_init_vcpu \
 cpu_stop_current \
 resume_all_vcpus \
 vm_start \
-address_space_dispatch_compact \
 flatview_translate \
 flatview_copy \
 address_space_translate_for_iotlb \
@@ -76,6 +75,8 @@ cpu_abort \
 cpu_physical_memory_test_and_clear_dirty \
 memory_region_section_get_iotlb \
 flatview_add_to_dispatch \
+flatview_remove_from_dispatch \
+flatview_set_dispatch_readonly \
 qemu_ram_get_host_addr \
 qemu_ram_get_offset \
 qemu_ram_get_used_length \
@@ -127,6 +128,7 @@ cpu_inl \
 memory_map \
 memory_map_io \
 memory_map_part \
+memory_remove \
 memory_map_ptr \
 memory_cow \
 memory_transaction_commit \
@@ -781,6 +783,7 @@ cpu_loop_exit_atomic \
 tlb_init \
 tlb_flush_by_mmuidx \
 tlb_flush \
+tlb_flush_phys_range \
 tlb_flush_by_mmuidx_all_cpus \
 tlb_flush_all_cpus \
 tlb_flush_by_mmuidx_all_cpus_synced \
@@ -1278,6 +1281,7 @@ tb_check_watchpoint \
 cpu_io_recompile \
 tb_flush_jmp_cache \
 tcg_flush_softmmu_tlb \
+tcg_flush_softmmu_tlb_range \
 translator_loop_temp_check \
 translator_loop \
 helper_atomic_cmpxchgo_le_mmu \

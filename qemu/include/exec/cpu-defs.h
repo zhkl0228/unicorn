@@ -196,6 +196,12 @@ typedef struct CPUTLBCommon {
      */
     uint16_t dirty;
     /*
+     * Unidbg: since the last flush of all there has been an entry that is not
+     * at the index of its physical address. One is there for an address with a
+     * tag in its top byte. See tlb_flush_phys_range().
+     */
+    bool scattered;
+    /*
      * Statistics.  These are not lock protected, but are read and
      * written atomically.  This allows the monitor to print a snapshot
      * of the stats without interfering with the cpu.

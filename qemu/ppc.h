@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_ppc
 #define resume_all_vcpus resume_all_vcpus_ppc
 #define vm_start vm_start_ppc
-#define address_space_dispatch_compact address_space_dispatch_compact_ppc
 #define flatview_translate flatview_translate_ppc
 #define flatview_copy flatview_copy_ppc
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_ppc
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_ppc
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_ppc
 #define flatview_add_to_dispatch flatview_add_to_dispatch_ppc
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_ppc
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_ppc
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_ppc
 #define qemu_ram_get_offset qemu_ram_get_offset_ppc
 #define qemu_ram_get_used_length qemu_ram_get_used_length_ppc
@@ -127,6 +128,7 @@
 #define memory_map memory_map_ppc
 #define memory_map_io memory_map_io_ppc
 #define memory_map_part memory_map_part_ppc
+#define memory_remove memory_remove_ppc
 #define memory_map_ptr memory_map_ptr_ppc
 #define memory_cow memory_cow_ppc
 #define memory_transaction_commit memory_transaction_commit_ppc
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_ppc
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_ppc
 #define tlb_flush tlb_flush_ppc
+#define tlb_flush_phys_range tlb_flush_phys_range_ppc
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_ppc
 #define tlb_flush_all_cpus tlb_flush_all_cpus_ppc
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_ppc
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_ppc
 #define tb_flush_jmp_cache tb_flush_jmp_cache_ppc
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_ppc
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_ppc
 #define translator_loop_temp_check translator_loop_temp_check_ppc
 #define translator_loop translator_loop_ppc
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_ppc

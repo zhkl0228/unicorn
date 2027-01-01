@@ -197,6 +197,7 @@ static inline void uc_common_init(struct uc_struct* uc)
     uc->memory_map = memory_map;
     uc->memory_map_ptr = memory_map_ptr;
     uc->memory_map_part = memory_map_part;
+    uc->memory_remove = memory_remove;
     uc->memory_unmap = memory_unmap;
     uc->memory_transaction_begin = memory_region_transaction_begin;
     uc->memory_transaction_commit = memory_transaction_commit;
@@ -206,6 +207,7 @@ static inline void uc_common_init(struct uc_struct* uc)
     uc->target_page = target_page_init;
     uc->softfloat_initialize = softfloat_init;
     uc->tcg_flush_tlb = tcg_flush_softmmu_tlb;
+    uc->tcg_flush_tlb_range = tcg_flush_softmmu_tlb_range;
     uc->memory_map_io = memory_map_io;
     uc->set_tlb = uc_set_tlb;
     uc->memory_mapping = find_memory_mapping;

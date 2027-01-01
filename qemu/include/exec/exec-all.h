@@ -149,6 +149,16 @@ void tlb_flush_page_all_cpus_synced(CPUState *src, target_ulong addr);
  */
 void tlb_flush(CPUState *cpu);
 /**
+ * tlb_flush_phys_range:
+ * @cpu: CPU whose TLB should be flushed
+ * @address: the first physical address of the range, at the start of a page
+ * @size: the size of the range, whole pages
+ *
+ * Flush the pages of a physical range from the TLB of the specified CPU, for
+ * all MMU indexes.
+ */
+void tlb_flush_phys_range(CPUState *cpu, hwaddr address, hwaddr size);
+/**
  * tlb_flush_all_cpus:
  * @cpu: src CPU of the flush
  */

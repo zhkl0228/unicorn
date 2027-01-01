@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_x86_64
 #define resume_all_vcpus resume_all_vcpus_x86_64
 #define vm_start vm_start_x86_64
-#define address_space_dispatch_compact address_space_dispatch_compact_x86_64
 #define flatview_translate flatview_translate_x86_64
 #define flatview_copy flatview_copy_x86_64
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_x86_64
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_x86_64
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_x86_64
 #define flatview_add_to_dispatch flatview_add_to_dispatch_x86_64
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_x86_64
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_x86_64
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_x86_64
 #define qemu_ram_get_offset qemu_ram_get_offset_x86_64
 #define qemu_ram_get_used_length qemu_ram_get_used_length_x86_64
@@ -127,6 +128,7 @@
 #define memory_map memory_map_x86_64
 #define memory_map_io memory_map_io_x86_64
 #define memory_map_part memory_map_part_x86_64
+#define memory_remove memory_remove_x86_64
 #define memory_map_ptr memory_map_ptr_x86_64
 #define memory_cow memory_cow_x86_64
 #define memory_transaction_commit memory_transaction_commit_x86_64
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_x86_64
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_x86_64
 #define tlb_flush tlb_flush_x86_64
+#define tlb_flush_phys_range tlb_flush_phys_range_x86_64
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_x86_64
 #define tlb_flush_all_cpus tlb_flush_all_cpus_x86_64
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_x86_64
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_x86_64
 #define tb_flush_jmp_cache tb_flush_jmp_cache_x86_64
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_x86_64
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_x86_64
 #define translator_loop_temp_check translator_loop_temp_check_x86_64
 #define translator_loop translator_loop_x86_64
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_x86_64

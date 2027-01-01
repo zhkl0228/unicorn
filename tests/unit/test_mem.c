@@ -740,6 +740,133 @@ static void test_split_regions(void)
     OK(uc_close(uc));
 }
 
+#define GUEST_PAGES 400
+
+typedef struct {
+    uint64_t base;
+    uint32_t seed;
+    int perms[GUEST_PAGES]; /* -1 for a page that is not mapped */
+    uint64_t values[GUEST_PAGES];
+    uint32_t codes[GUEST_PAGES];
+} GuestMap;
+
+static void test_guest_map_write_code(uc_engine *uc, GuestMap *map, int page, uint32_t value)
+{
+    uint64_t address = map->base + page * 0x1000 + 0x800;
+    uint32_t mov = 0xd2800000 | value << 5; /* mov x0, #value */
+
+    map->codes[page] = value;
+    OK(uc_mem_write(uc, address, &mov, 4));
+    OK(uc_ctl_remove_cache(uc, address, address + 4));
+}
+
+/* One change of the map, of a few pages or many */
+static void test_guest_map_change(uc_engine *uc, GuestMap *map)
+{
+    int pages = 1 + test_split_random(&map->seed, test_split_random(&map->seed, 8) ? 8 : 200);
+    int start = test_split_random(&map->seed, GUEST_PAGES - pages);
+    int perm = test_split_random(&map->seed, 8), mapped = 0, page;
+    uint64_t address = map->base + start * 0x1000;
+
+    for (page = start; page < start + pages; page++) {
+        mapped += map->perms[page] != -1;
+    }
+    if (mapped == 0) {
+        OK(uc_mem_map(uc, address, pages * 0x1000, perm));
+        for (page = start; page < start + pages; page++) {
+            map->perms[page] = perm;
+            map->values[page] = 0;
+            test_guest_map_write_code(uc, map, page, test_split_random(&map->seed, 0x10000));
+        }
+    } else if (mapped == pages) {
+        bool protect = test_split_random(&map->seed, 3) != 0;
+        if (protect) {
+            OK(uc_mem_protect(uc, address, pages * 0x1000, perm));
+        } else {
+            OK(uc_mem_unmap(uc, address, pages * 0x1000));
+        }
+        for (page = start; page < start + pages; page++) {
+            map->perms[page] = protect ? perm : -1;
+        }
+    }
+}
+
+static void test_guest_map_intr(uc_engine *uc, uint32_t intno, void *user_data)
+{
+    test_guest_map_change(uc, user_data);
+}
+
+/*
+ * What the guest finds after each change of the map, one of a callback in the middle of the run or one before it: the
+ * memory, the permissions and the code of the pages.
+ */
+static void test_guest_map(void)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    GuestMap map = {.base = 0x7000000000, .seed = 1};
+    uint64_t code = 0x1000, address, value, result;
+    /* svc; ldr x0, [x1, #8]; svc; str x2, [x1, #8] */
+    uint32_t insns[] = {0xd4000001, 0xf9400420, 0xd4000001, 0xf9000422};
+    uc_err expected, err;
+    int i, page, kind;
+
+    OK(uc_open(UC_ARCH_ARM64, UC_MODE_ARM, &uc));
+    OK(uc_mem_map(uc, code, 0x1000, UC_PROT_READ | UC_PROT_EXEC));
+    OK(uc_mem_write(uc, code, insns, sizeof(insns)));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_INTR, test_guest_map_intr, &map, 1, 0));
+    for (page = 0; page < GUEST_PAGES; page++) {
+        map.perms[page] = -1;
+    }
+    for (i = 0; i < 30000; i++) {
+        test_guest_map_change(uc, &map);
+        page = test_split_random(&map.seed, GUEST_PAGES);
+        kind = test_split_random(&map.seed, 3);
+        address = map.base + page * 0x1000;
+        value = i;
+        result = 0;
+        OK(uc_reg_write(uc, UC_ARM64_REG_X0, &result));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &address));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X2, &value));
+        if (kind == 2) {
+            err = uc_emu_start(uc, address + 0x800, address + 0x804, 0, 0);
+            expected = map.perms[page] == -1             ? UC_ERR_FETCH_UNMAPPED
+                       : map.perms[page] & UC_PROT_EXEC ? UC_ERR_OK
+                                                        : UC_ERR_FETCH_PROT;
+        } else if (kind == 1) {
+            err = uc_emu_start(uc, code + 8, code + 16, 0, 0);
+            expected = map.perms[page] == -1              ? UC_ERR_WRITE_UNMAPPED
+                       : map.perms[page] & UC_PROT_WRITE ? UC_ERR_OK
+                                                         : UC_ERR_WRITE_PROT;
+        } else {
+            err = uc_emu_start(uc, code, code + 8, 0, 0);
+            expected = map.perms[page] == -1             ? UC_ERR_READ_UNMAPPED
+                       : map.perms[page] & UC_PROT_READ ? UC_ERR_OK
+                                                        : UC_ERR_READ_PROT;
+        }
+        OK(uc_reg_read(uc, UC_ARM64_REG_X0, &result));
+        if (!TEST_CHECK(err == expected)) {
+            TEST_MSG("%d: page %d, kind %d, permissions %d: %s", i, page, kind, map.perms[page], uc_strerror(err));
+            break;
+        }
+        if (err != UC_ERR_OK) {
+            continue;
+        }
+        if (kind == 1) {
+            map.values[page] = value;
+            OK(uc_mem_read(uc, address + 8, &result, 8));
+            TEST_CHECK(result == value);
+        } else {
+            value = kind == 0 ? map.values[page] : map.codes[page];
+            if (!TEST_CHECK(result == value)) {
+                TEST_MSG("%d: page %d, kind %d: 0x%" PRIx64 " instead of 0x%" PRIx64, i, page, kind, result, value);
+                break;
+            }
+        }
+    }
+    OK(uc_close(uc));
+}
+
 static bool test_read_prot_callback(uc_engine *uc, uc_mem_type type, uint64_t address, int size, int64_t value,
                                     void *user_data)
 {
@@ -793,5 +920,6 @@ TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_virtual_write", test_virtual_write},
              {"test_many_regions", test_many_regions},
              {"test_split_regions", test_split_regions},
+             {"test_guest_map", test_guest_map},
              {"test_read_prot_each_time", test_read_prot_each_time},
              {NULL, NULL}};

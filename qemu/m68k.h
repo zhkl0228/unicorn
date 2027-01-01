@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_m68k
 #define resume_all_vcpus resume_all_vcpus_m68k
 #define vm_start vm_start_m68k
-#define address_space_dispatch_compact address_space_dispatch_compact_m68k
 #define flatview_translate flatview_translate_m68k
 #define flatview_copy flatview_copy_m68k
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_m68k
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_m68k
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_m68k
 #define flatview_add_to_dispatch flatview_add_to_dispatch_m68k
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_m68k
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_m68k
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_m68k
 #define qemu_ram_get_offset qemu_ram_get_offset_m68k
 #define qemu_ram_get_used_length qemu_ram_get_used_length_m68k
@@ -127,6 +128,7 @@
 #define memory_map memory_map_m68k
 #define memory_map_io memory_map_io_m68k
 #define memory_map_part memory_map_part_m68k
+#define memory_remove memory_remove_m68k
 #define memory_map_ptr memory_map_ptr_m68k
 #define memory_cow memory_cow_m68k
 #define memory_transaction_commit memory_transaction_commit_m68k
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_m68k
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_m68k
 #define tlb_flush tlb_flush_m68k
+#define tlb_flush_phys_range tlb_flush_phys_range_m68k
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_m68k
 #define tlb_flush_all_cpus tlb_flush_all_cpus_m68k
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_m68k
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_m68k
 #define tb_flush_jmp_cache tb_flush_jmp_cache_m68k
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_m68k
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_m68k
 #define translator_loop_temp_check translator_loop_temp_check_m68k
 #define translator_loop translator_loop_m68k
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_m68k

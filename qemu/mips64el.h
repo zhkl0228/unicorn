@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_mips64el
 #define resume_all_vcpus resume_all_vcpus_mips64el
 #define vm_start vm_start_mips64el
-#define address_space_dispatch_compact address_space_dispatch_compact_mips64el
 #define flatview_translate flatview_translate_mips64el
 #define flatview_copy flatview_copy_mips64el
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_mips64el
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_mips64el
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_mips64el
 #define flatview_add_to_dispatch flatview_add_to_dispatch_mips64el
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_mips64el
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_mips64el
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_mips64el
 #define qemu_ram_get_offset qemu_ram_get_offset_mips64el
 #define qemu_ram_get_used_length qemu_ram_get_used_length_mips64el
@@ -127,6 +128,7 @@
 #define memory_map memory_map_mips64el
 #define memory_map_io memory_map_io_mips64el
 #define memory_map_part memory_map_part_mips64el
+#define memory_remove memory_remove_mips64el
 #define memory_map_ptr memory_map_ptr_mips64el
 #define memory_cow memory_cow_mips64el
 #define memory_transaction_commit memory_transaction_commit_mips64el
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_mips64el
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_mips64el
 #define tlb_flush tlb_flush_mips64el
+#define tlb_flush_phys_range tlb_flush_phys_range_mips64el
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_mips64el
 #define tlb_flush_all_cpus tlb_flush_all_cpus_mips64el
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_mips64el
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_mips64el
 #define tb_flush_jmp_cache tb_flush_jmp_cache_mips64el
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_mips64el
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_mips64el
 #define translator_loop_temp_check translator_loop_temp_check_mips64el
 #define translator_loop translator_loop_mips64el
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_mips64el

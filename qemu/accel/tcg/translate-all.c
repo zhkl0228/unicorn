@@ -2226,6 +2226,11 @@ void tcg_flush_softmmu_tlb(struct uc_struct *uc)
     tlb_flush(uc->cpu);
 }
 
+void tcg_flush_softmmu_tlb_range(struct uc_struct *uc, uint64_t address, uint64_t size)
+{
+    tlb_flush_phys_range(uc->cpu, address, size);
+}
+
 
 #if defined(__APPLE__) && defined(HAVE_PTHREAD_JIT_PROTECT) && (defined(__arm__) || defined(__aarch64__))
 static bool tb_exec_is_locked(struct uc_struct *uc)

@@ -53,7 +53,6 @@
 #define cpu_stop_current cpu_stop_current_mips
 #define resume_all_vcpus resume_all_vcpus_mips
 #define vm_start vm_start_mips
-#define address_space_dispatch_compact address_space_dispatch_compact_mips
 #define flatview_translate flatview_translate_mips
 #define flatview_copy flatview_copy_mips
 #define address_space_translate_for_iotlb address_space_translate_for_iotlb_mips
@@ -76,6 +75,8 @@
 #define cpu_physical_memory_test_and_clear_dirty cpu_physical_memory_test_and_clear_dirty_mips
 #define memory_region_section_get_iotlb memory_region_section_get_iotlb_mips
 #define flatview_add_to_dispatch flatview_add_to_dispatch_mips
+#define flatview_remove_from_dispatch flatview_remove_from_dispatch_mips
+#define flatview_set_dispatch_readonly flatview_set_dispatch_readonly_mips
 #define qemu_ram_get_host_addr qemu_ram_get_host_addr_mips
 #define qemu_ram_get_offset qemu_ram_get_offset_mips
 #define qemu_ram_get_used_length qemu_ram_get_used_length_mips
@@ -127,6 +128,7 @@
 #define memory_map memory_map_mips
 #define memory_map_io memory_map_io_mips
 #define memory_map_part memory_map_part_mips
+#define memory_remove memory_remove_mips
 #define memory_map_ptr memory_map_ptr_mips
 #define memory_cow memory_cow_mips
 #define memory_transaction_commit memory_transaction_commit_mips
@@ -781,6 +783,7 @@
 #define tlb_init tlb_init_mips
 #define tlb_flush_by_mmuidx tlb_flush_by_mmuidx_mips
 #define tlb_flush tlb_flush_mips
+#define tlb_flush_phys_range tlb_flush_phys_range_mips
 #define tlb_flush_by_mmuidx_all_cpus tlb_flush_by_mmuidx_all_cpus_mips
 #define tlb_flush_all_cpus tlb_flush_all_cpus_mips
 #define tlb_flush_by_mmuidx_all_cpus_synced tlb_flush_by_mmuidx_all_cpus_synced_mips
@@ -1278,6 +1281,7 @@
 #define cpu_io_recompile cpu_io_recompile_mips
 #define tb_flush_jmp_cache tb_flush_jmp_cache_mips
 #define tcg_flush_softmmu_tlb tcg_flush_softmmu_tlb_mips
+#define tcg_flush_softmmu_tlb_range tcg_flush_softmmu_tlb_range_mips
 #define translator_loop_temp_check translator_loop_temp_check_mips
 #define translator_loop translator_loop_mips
 #define helper_atomic_cmpxchgo_le_mmu helper_atomic_cmpxchgo_le_mmu_mips
