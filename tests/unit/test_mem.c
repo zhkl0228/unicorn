@@ -740,6 +740,38 @@ static void test_split_regions(void)
     OK(uc_close(uc));
 }
 
+static bool test_read_prot_callback(uc_engine *uc, uc_mem_type type, uint64_t address, int size, int64_t value,
+                                    void *user_data)
+{
+    (*(int *)user_data)++;
+    return true;
+}
+
+/* Each read of memory without the permission fails, not the first one alone, and so for one a callback allows */
+static void test_read_prot_each_time(void)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    uint64_t code = 0x1000, address = 0x10000;
+    uint32_t ldr = 0xf9400020; /* ldr x0, [x1] */
+    int i, called = 0;
+
+    OK(uc_open(UC_ARCH_ARM64, UC_MODE_ARM, &uc));
+    OK(uc_mem_map(uc, code, 0x1000, UC_PROT_READ | UC_PROT_EXEC));
+    OK(uc_mem_write(uc, code, &ldr, 4));
+    OK(uc_mem_map(uc, address, 0x1000, UC_PROT_WRITE));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &address));
+    for (i = 0; i < 3; i++) {
+        uc_assert_err(UC_ERR_READ_PROT, uc_emu_start(uc, code, code + 4, 0, 0));
+    }
+    OK(uc_hook_add(uc, &hook, UC_HOOK_MEM_READ_PROT, test_read_prot_callback, &called, 1, 0));
+    for (i = 0; i < 3; i++) {
+        OK(uc_emu_start(uc, code, code + 4, 0, 0));
+    }
+    TEST_CHECK(called == 3);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_map_wrapping", test_map_wrapping},
              {"test_mem_protect", test_mem_protect},
@@ -761,4 +793,5 @@ TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_virtual_write", test_virtual_write},
              {"test_many_regions", test_many_regions},
              {"test_split_regions", test_split_regions},
+             {"test_read_prot_each_time", test_read_prot_each_time},
              {NULL, NULL}};

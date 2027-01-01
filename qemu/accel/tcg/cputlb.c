@@ -950,6 +950,10 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
     tn.paddr = paddr_page;
     if (prot & PAGE_READ) {
         tn.addr_read = address;
+        /* Unidbg: only the slow path looks at the permissions, and it has to for each load, not for the first one */
+        if (!(section->mr->perms & UC_PROT_READ)) {
+            tn.addr_read |= TLB_INVALID_MASK;
+        }
         if (wp_flags & BP_MEM_READ) {
             tn.addr_read |= TLB_WATCHPOINT;
         }
