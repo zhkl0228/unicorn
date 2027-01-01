@@ -3787,4 +3787,24 @@ static inline bool isar_feature_any_ccidx(const ARMISARegisters *id)
  */
 #define cpu_isar_feature(name, cpu) isar_feature_##name(&cpu->isar)
 
+#ifdef TARGET_AARCH64
+/* Unidbg: the same inline for the state that each indirect branch of 64-bit code looks its target up with */
+static inline void arm_get_tb_cpu_state(CPUARMState *env, target_ulong *pc,
+                                        target_ulong *cs_base, uint32_t *pflags)
+{
+    uint32_t flags = env->hflags;
+
+    if (unlikely(!FIELD_EX32(flags, TBFLAG_ANY, AARCH64_STATE) || FIELD_EX32(flags, TBFLAG_ANY, SS_ACTIVE))) {
+        cpu_get_tb_cpu_state(env, pc, cs_base, pflags);
+        return;
+    }
+    if (cpu_isar_feature(aa64_bti, env_archcpu(env))) {
+        FIELD_DP32(flags, TBFLAG_A64, BTYPE, env->btype, flags);
+    }
+    *pc = env->pc;
+    *cs_base = 0;
+    *pflags = flags;
+}
+#endif
+
 #endif
