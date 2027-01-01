@@ -237,6 +237,15 @@ DEF(qemu_ld_i64, DATA64_ARGS, TLADDR_ARGS, 1,
 DEF(qemu_st_i64, 0, TLADDR_ARGS + DATA64_ARGS, 1,
     TCG_OPF_CALL_CLOBBER | TCG_OPF_SIDE_EFFECTS | TCG_OPF_64BIT)
 
+/*
+ * Unidbg: add and subtract, with the flags of ARM for it: these go to CF, VF, NF and ZF of CPUARMState. The second output
+ * is a register the code needs. The constant has bits of TCG_ARM_FLAGS_*: those of 64 bits also do the ones of 32, whose
+ * result has 0 in its upper half. The logic ones are N and Z of a value, C and V are 0.
+ */
+DEF(arm_flags_i32, 2, 2, 1, TCG_OPF_ARM_FLAGS | IMPL(TCG_TARGET_HAS_arm_flags))
+DEF(arm_flags_i64, 2, 2, 1, TCG_OPF_ARM_FLAGS | TCG_OPF_64BIT | IMPL(TCG_TARGET_HAS_arm_flags))
+DEF(arm_logic_flags_i64, 1, 1, 1, TCG_OPF_ARM_FLAGS | TCG_OPF_64BIT | IMPL(TCG_TARGET_HAS_arm_flags))
+
 /* Host vector support.  */
 
 #define IMPLVEC  TCG_OPF_VECTOR | IMPL(TCG_TARGET_MAYBE_vec)

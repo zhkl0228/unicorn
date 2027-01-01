@@ -197,6 +197,13 @@ typedef struct ARMPACKey {
 
 
 typedef struct CPUARMState {
+    /* cpsr flag cache for faster execution */
+    /* Unidbg: here, as the code of arm_flags_i64 writes two at a time, for which the offset has to be small */
+    uint32_t CF QEMU_ALIGNED(8); /* 0 or 1 */
+    uint32_t VF; /* V is the bit 31. All other bits are undefined */
+    uint32_t NF; /* N is bit 31. All other bits are undefined.  */
+    uint32_t ZF; /* Z set if zero.  */
+
     /* Regs for current mode.  */
     uint32_t regs[16];
 
@@ -240,11 +247,6 @@ typedef struct CPUARMState {
     uint32_t usr_regs[5];
     uint32_t fiq_regs[5];
 
-    /* cpsr flag cache for faster execution */
-    uint32_t CF; /* 0 or 1 */
-    uint32_t VF; /* V is the bit 31. All other bits are undefined */
-    uint32_t NF; /* N is bit 31. All other bits are undefined.  */
-    uint32_t ZF; /* Z set if zero.  */
     uint32_t QF; /* 0 or 1 */
     uint32_t GE; /* cpsr[19:16] */
     uint32_t thumb; /* cpsr[5]. 0 = arm mode, 1 = thumb mode. */

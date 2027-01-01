@@ -1522,6 +1522,58 @@ static void test_arm_crc32(void)
     OK(uc_close(uc));
 }
 
+static uint32_t nzcv_of(uint32_t a, uint32_t b, bool carry)
+{
+    uint32_t result = a + b + carry;
+    bool c = carry ? result <= a : result < a;
+
+    return (result & 0x80000000) | (uint32_t)(result == 0) << 30 | (uint32_t)c << 29 |
+           (~(a ^ b) & (a ^ result)) >> 31 << 28;
+}
+
+static void test_arm_flags(void)
+{
+    static const uint32_t values[] = {0, 1, 4, 5, 0x7fffffff, 0x80000000, 0xfffffffb, 0xffffffff};
+    static const uint32_t insns[] = {
+        0xe0902001, // adds r2, r0, r1
+        0xe0502001, // subs r2, r0, r1
+        0xe2502000, // subs r2, r0, #0
+        0xe2902005, // adds r2, r0, #5
+        0xe0702001, // rsbs r2, r0, r1
+        0xe050200a, // subs r2, r0, r10
+    };
+    enum { COUNT = sizeof(insns) / 4, VALUES = sizeof(values) / 4 };
+    uint32_t code[1 + COUNT * 3];
+    uc_engine *uc;
+
+    code[0] = 0xe3e0a004; // mvn r10, #4
+    for (int i = 0; i < COUNT; i++) {
+        code[1 + i * 3] = insns[i];
+        code[2 + i * 3] = 0xe10f3000; // mrs r3, apsr
+        code[3 + i * 3] = 0xe8a4000c; // stmia r4!, {r2, r3}
+    }
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, (const char *)code, sizeof(code), UC_CPU_ARM_CORTEX_A15);
+    for (int i = 0; i < VALUES * VALUES; i++) {
+        uint32_t a = values[i / VALUES], b = values[i % VALUES], results = code_start + 0x1000;
+        uint32_t actual[COUNT][2];
+        uint32_t expected[COUNT][2] = {
+            {a + b, nzcv_of(a, b, false)}, {a - b, nzcv_of(a, ~b, true)}, {a, nzcv_of(a, ~0u, true)},
+            {a + 5, nzcv_of(a, 5, false)}, {b - a, nzcv_of(b, ~a, true)}, {a + 5, nzcv_of(a, 4, true)},
+        };
+
+        OK(uc_reg_write(uc, UC_ARM_REG_R0, &a));
+        OK(uc_reg_write(uc, UC_ARM_REG_R1, &b));
+        OK(uc_reg_write(uc, UC_ARM_REG_R4, &results));
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        OK(uc_mem_read(uc, results, actual, sizeof(actual)));
+        for (int k = 0; k < COUNT; k++) {
+            TEST_CHECK(actual[k][0] == expected[k][0] && (actual[k][1] & 0xf0000000) == expected[k][1]);
+            TEST_MSG("%08x of %x, %x: %x, %x", insns[k], a, b, actual[k][0], actual[k][1]);
+        }
+    }
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1570,4 +1622,5 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_neon_cmp0", test_arm_neon_cmp0},
              {"test_arm_branch_targets", test_arm_branch_targets},
              {"test_arm_crc32", test_arm_crc32},
+             {"test_arm_flags", test_arm_flags},
              {NULL, NULL}};

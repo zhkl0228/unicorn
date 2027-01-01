@@ -199,6 +199,10 @@ typedef uint64_t TCGRegSet;
 #ifndef TCG_TARGET_HAS_goto_target
 #define TCG_TARGET_HAS_goto_target      0
 #endif
+/* Unidbg: see arm_flags_i64 in tcg-opc.h */
+#ifndef TCG_TARGET_HAS_arm_flags
+#define TCG_TARGET_HAS_arm_flags        0
+#endif
 /* Unidbg: whether the code of goto_tb is as tb_reset_jump leaves it */
 #ifndef TCG_TARGET_GOTO_TB_IS_RESET
 #define TCG_TARGET_GOTO_TB_IS_RESET     0
@@ -929,6 +933,19 @@ static inline TCGArg tcgv_vec_arg(TCGContext *tcg_ctx, TCGv_vec v)
     return temp_arg(tcgv_vec_temp(tcg_ctx, v));
 }
 
+/* Unidbg: the constant of arm_flags_* */
+#define TCG_ARM_FLAGS_SUB 1
+#define TCG_ARM_FLAGS_32  2
+
+/* Unidbg: the globals that TCG_OPF_ARM_FLAGS is about */
+#define TCG_ARM_FLAGS_COUNT 4
+static inline TCGTemp *tcg_arm_flag(TCGContext *s, int i)
+{
+    TCGv_i32 flags[TCG_ARM_FLAGS_COUNT] = { s->cpu_CF, s->cpu_VF, s->cpu_NF, s->cpu_ZF };
+
+    return tcgv_i32_temp(s, flags[i]);
+}
+
 static inline TCGv_i32 temp_tcgv_i32(TCGContext *tcg_ctx, TCGTemp *t)
 {
     (void)temp_idx(tcg_ctx, t); /* trigger embedded assert */
@@ -1184,12 +1201,15 @@ enum {
     /* Unidbg: instruction changes a status register of the host: it cannot be removed either, but it cannot trigger
        exceptions.  */
     TCG_OPF_STATUS       = 0x80,
+    /* Unidbg: writes the flags of ARM to CPUARMState, see tcg_arm_flag.
+       Their globals have to be read from there. Not removed either. */
+    TCG_OPF_ARM_FLAGS    = 0x100,
 };
 
 typedef struct TCGOpDef {
     const char *name;
     uint8_t nb_oargs, nb_iargs, nb_cargs, nb_args;
-    uint8_t flags;
+    uint16_t flags;
     TCGArgConstraint *args_ct;
     int *sorted_args;
 #if defined(CONFIG_DEBUG_TCG)

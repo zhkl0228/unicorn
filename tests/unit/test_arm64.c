@@ -2157,6 +2157,81 @@ static void test_arm64_all_vector_registers(void)
     OK(uc_close(uc));
 }
 
+static uint64_t nzcv_of(uint64_t a, uint64_t b, bool carry, int bits)
+{
+    uint64_t mask = bits == 64 ? UINT64_MAX : UINT32_MAX;
+    uint64_t result = (a + b + carry) & mask;
+    bool c = carry ? result <= (a & mask) : result < (a & mask);
+    bool n = result >> (bits - 1) & 1, v = (~(a ^ b) & (a ^ result)) >> (bits - 1) & 1;
+
+    return (uint64_t)n << 31 | (uint64_t)(result == 0) << 30 | (uint64_t)c << 29 | (uint64_t)v << 28;
+}
+
+static void test_arm64_flags(void)
+{
+    static const uint64_t values[] = {
+        0, 1, 4, 5, 0x7fffffff, 0x80000000, 0xfffffffb, 0xffffffff, 0x100000000, 0x7fffffffffffffff, 0x8000000000000000,
+        0xfffffffffffffffb, UINT64_MAX};
+    static const uint32_t insns[] = {
+        0xab010002, // adds x2, x0, x1
+        0xeb010002, // subs x2, x0, x1
+        0x2b010002, // adds w2, w0, w1
+        0x6b010002, // subs w2, w0, w1
+        0xea010002, // ands x2, x0, x1
+        0x6a210002, // bics w2, w0, w1
+        0xf1000002, // subs x2, x0, #0
+        0xb1000002, // adds x2, x0, #0
+        0x71001402, // subs w2, w0, #5
+        0xb1001402, // adds x2, x0, #5
+        0xeb140002, // subs x2, x0, x20
+        0x2b140002, // adds w2, w0, w20
+    };
+    enum { COUNT = sizeof(insns) / 4, VALUES = sizeof(values) / 8 };
+    uint32_t code[1 + COUNT * 3];
+    uc_engine *uc;
+
+    code[0] = 0x92800094; // mov x20, #-5
+    for (int i = 0; i < COUNT; i++) {
+        code[1 + i * 3] = insns[i];
+        code[2 + i * 3] = 0xd53b4203; // mrs x3, nzcv
+        code[3 + i * 3] = 0xa8810c82; // stp x2, x3, [x4], #16
+    }
+    OK(uc_open(UC_ARCH_ARM64, UC_MODE_ARM, &uc));
+    OK(uc_mem_map(uc, code_start, 0x2000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, code_start, code, sizeof(code)));
+    for (int i = 0; i < VALUES * VALUES; i++) {
+        uint64_t a = values[i / VALUES], b = values[i % VALUES], results = code_start + 0x1000;
+        uint32_t w = a, bic = a & ~b;
+        uint64_t actual[COUNT][2];
+        uint64_t expected[COUNT][2] = {
+            {a + b, nzcv_of(a, b, false, 64)},
+            {a - b, nzcv_of(a, ~b, true, 64)},
+            {(uint32_t)(a + b), nzcv_of(a, b, false, 32)},
+            {(uint32_t)(a - b), nzcv_of(a, ~b, true, 32)},
+            {a & b, ((a & b) >> 63) << 31 | (uint64_t)((a & b) == 0) << 30},
+            {bic, (bic & 0x80000000) | (uint64_t)(bic == 0) << 30},
+            {a, nzcv_of(a, ~0ull, true, 64)},
+            {a, nzcv_of(a, 0, false, 64)},
+            {(uint32_t)(w - 5), nzcv_of(a, ~5ull, true, 32)},
+            {a + 5, nzcv_of(a, 5, false, 64)},
+            {a + 5, nzcv_of(a, 4, true, 64)},
+            {(uint32_t)(w - 5), nzcv_of(a, -5ull, false, 32)},
+        };
+
+        OK(uc_reg_write(uc, UC_ARM64_REG_X0, &a));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &b));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X4, &results));
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        OK(uc_mem_read(uc, results, actual, sizeof(actual)));
+        for (int k = 0; k < COUNT; k++) {
+            TEST_CHECK(actual[k][0] == expected[k][0] && actual[k][1] == expected[k][1]);
+            TEST_MSG("%08x of %llx, %llx: %llx, %llx", insns[k], (long long)a, (long long)b, (long long)actual[k][0],
+                     (long long)actual[k][1]);
+        }
+    }
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -2210,4 +2285,5 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_simd_access", test_arm64_simd_access},
              {"test_arm64_all_vector_registers",
               test_arm64_all_vector_registers},
+             {"test_arm64_flags", test_arm64_flags},
              {NULL, NULL}};

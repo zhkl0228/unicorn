@@ -475,10 +475,24 @@ static inline void mb_tcg_opcode_cmp_hook(TCGContext *tcg_ctx, TCGv_i32 v0, TCGv
     }
 }
 
+/* Unidbg: dest = T0 + T1 or T0 - T1, and the flags, with one operation */
+static void gen_arm_flags(TCGContext *tcg_ctx, TCGArg sub, TCGv_i32 dest, TCGv_i32 t0, TCGv_i32 t1)
+{
+    TCGv_i32 scratch = tcg_temp_new_i32(tcg_ctx);
+
+    tcg_gen_op5i_i32(tcg_ctx, INDEX_op_arm_flags_i32, dest, scratch, t0, t1, sub | TCG_ARM_FLAGS_32);
+    tcg_temp_free_i32(tcg_ctx, scratch);
+}
+
 /* dest = T0 + T1. Compute C, N, V and Z flags */
 static void gen_add_CC(TCGContext *tcg_ctx, TCGv_i32 dest, TCGv_i32 t0, TCGv_i32 t1)
 {
     mb_tcg_opcode_cmp_hook(tcg_ctx, t0, t1, 32);
+
+    if (TCG_TARGET_HAS_arm_flags) {
+        gen_arm_flags(tcg_ctx, 0, dest, t0, t1);
+        return;
+    }
 
     TCGv_i32 tmp = tcg_temp_new_i32(tcg_ctx);
     tcg_gen_movi_i32(tcg_ctx, tmp, 0);
@@ -523,6 +537,11 @@ static void gen_adc_CC(TCGContext *tcg_ctx, TCGv_i32 dest, TCGv_i32 t0, TCGv_i32
 static void gen_sub_CC(TCGContext *tcg_ctx, TCGv_i32 dest, TCGv_i32 t0, TCGv_i32 t1)
 {
     mb_tcg_opcode_cmp_hook(tcg_ctx, t0, t1, 32);
+
+    if (TCG_TARGET_HAS_arm_flags) {
+        gen_arm_flags(tcg_ctx, TCG_ARM_FLAGS_SUB, dest, t0, t1);
+        return;
+    }
 
     TCGv_i32 tmp;
     tcg_gen_sub_i32(tcg_ctx, tcg_ctx->cpu_NF, t0, t1);

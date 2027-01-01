@@ -135,6 +135,7 @@ extern bool have_avx2;
 #define TCG_TARGET_HAS_goto_ptr         1
 #if defined(TARGET_ARM) && TCG_TARGET_REG_BITS == 64
 #define TCG_TARGET_HAS_goto_target      1
+#define TCG_TARGET_HAS_arm_flags        1
 #endif
 #define TCG_TARGET_HAS_check_exit       (TCG_TARGET_REG_BITS == 64)
 #define TCG_TARGET_GOTO_TB_IS_RESET     1

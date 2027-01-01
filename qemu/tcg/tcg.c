@@ -1182,6 +1182,10 @@ bool tcg_op_supported(TCGOpcode op)
         return TCG_TARGET_HAS_goto_target;
     case INDEX_op_check_exit:
         return TCG_TARGET_HAS_check_exit;
+    case INDEX_op_arm_flags_i32:
+    case INDEX_op_arm_flags_i64:
+    case INDEX_op_arm_logic_flags_i64:
+        return TCG_TARGET_HAS_arm_flags;
 
     case INDEX_op_mov_i32:
     case INDEX_op_movi_i32:
@@ -2565,7 +2569,7 @@ static void liveness_pass_1(TCGContext *s)
             /* Test if the operation can be removed because all
                its outputs are dead. We assume that nb_oargs == 0
                implies side effects */
-            if (!(def->flags & (TCG_OPF_SIDE_EFFECTS | TCG_OPF_STATUS)) && nb_oargs != 0) {
+            if (!(def->flags & (TCG_OPF_SIDE_EFFECTS | TCG_OPF_STATUS | TCG_OPF_ARM_FLAGS)) && nb_oargs != 0) {
                 for (i = 0; i < nb_oargs; i++) {
                     if (arg_temp(op->args[i])->state != TS_DEAD) {
                         goto do_not_remove;
@@ -2596,6 +2600,16 @@ static void liveness_pass_1(TCGContext *s)
                 ts->state = TS_DEAD;
                 la_reset_pref(s, ts);
                 la_meet(s, &sets, ts);
+            }
+
+            if (def->flags & TCG_OPF_ARM_FLAGS) {
+                /* The last use before this one frees their registers then */
+                for (i = 0; i < TCG_ARM_FLAGS_COUNT; i++) {
+                    ts = tcg_arm_flag(s, i);
+                    ts->state = TS_DEAD;
+                    la_reset_pref(s, ts);
+                    la_meet(s, &sets, ts);
+                }
             }
 
             /* If end of basic block, update.  */
