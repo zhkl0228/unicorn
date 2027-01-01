@@ -1405,6 +1405,51 @@ static void test_arm_vcvt_fixed_rounding(void)
     }
 }
 
+// The comparisons of integers with zero
+static void test_arm_neon_cmp0(void)
+{
+    const uint32_t enable = 0x40000000;
+    // often 0 or an extreme value in each size
+    const uint64_t n[2] = {0x80000000007f0100ULL, 0xffff800000007fffULL};
+    uc_engine *uc;
+
+    for (int test = 0; test < 5 * 3 * 2; test++) {
+        // vcgt, vcge, vceq, vcle, vclt.s8/s16/s32 q0/d0, q1/d2, #0
+        int op = test % 5, size = test / 5 % 3, q = test / 15;
+        uint32_t insn = 0xf3b10002 | size << 18 | op << 7 | q << 6;
+        uint64_t d[2] = {1, 2}, expected[2] = {0, 2};
+
+        for (int i = 0; i < (64 << q) >> (3 + size); i++) {
+            int at = i * (8 << size) % 64, word = i * (8 << size) / 64;
+            int shift = 64 - (8 << size);
+            int64_t a = (int64_t)(n[word] >> at << shift) >> shift;
+            bool r = op == 0   ? a > 0
+                     : op == 1 ? a >= 0
+                     : op == 2 ? a == 0
+                     : op == 3 ? a <= 0
+                               : a < 0;
+            if (i == 0 || at == 0) {
+                expected[word] = 0;
+            }
+            expected[word] |= (r ? ~0ULL >> shift : 0) << at;
+        }
+        uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_ARM, (const char *)&insn, 4,
+                        UC_CPU_ARM_CORTEX_A15);
+        OK(uc_reg_write(uc, UC_ARM_REG_FPEXC, &enable));
+        OK(uc_reg_write(uc, UC_ARM_REG_D0, &d[0]));
+        OK(uc_reg_write(uc, UC_ARM_REG_D1, &d[1]));
+        OK(uc_reg_write(uc, UC_ARM_REG_D2, &n[0]));
+        OK(uc_reg_write(uc, UC_ARM_REG_D3, &n[1]));
+        OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+        OK(uc_reg_read(uc, UC_ARM_REG_D0, &d[0]));
+        OK(uc_reg_read(uc, UC_ARM_REG_D1, &d[1]));
+        TEST_CHECK(d[0] == expected[0]);
+        TEST_CHECK(d[1] == expected[1]);
+        TEST_MSG("insn %08x", insn);
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_thumb_sub", test_arm_thumb_sub},
              {"test_armeb_sub", test_armeb_sub},
@@ -1450,4 +1495,5 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_neon_64", test_arm_neon_64},
              {"test_arm_neon_undefined", test_arm_neon_undefined},
              {"test_arm_vcvt_fixed_rounding", test_arm_vcvt_fixed_rounding},
+             {"test_arm_neon_cmp0", test_arm_neon_cmp0},
              {NULL, NULL}};

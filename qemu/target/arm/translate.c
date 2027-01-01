@@ -4337,6 +4337,45 @@ static void gen_mls_vec(TCGContext *tcg_ctx, unsigned vece, TCGv_vec d, TCGv_vec
     tcg_gen_sub_vec(tcg_ctx, vece, d, d, a);
 }
 
+/* Integer comparisons with zero */
+#define GEN_CMP0(NAME, COND)                                                                    \
+static void gen_##NAME##0_i32(TCGContext *tcg_ctx, TCGv_i32 d, TCGv_i32 a)                      \
+{                                                                                               \
+    tcg_gen_setcondi_i32(tcg_ctx, COND, d, a, 0);                                               \
+    tcg_gen_neg_i32(tcg_ctx, d, d);                                                             \
+}                                                                                               \
+static void gen_##NAME##0_i64(TCGContext *tcg_ctx, TCGv_i64 d, TCGv_i64 a)                      \
+{                                                                                               \
+    tcg_gen_setcondi_i64(tcg_ctx, COND, d, a, 0);                                               \
+    tcg_gen_neg_i64(tcg_ctx, d, d);                                                             \
+}                                                                                               \
+static void gen_##NAME##0_vec(TCGContext *tcg_ctx, unsigned vece, TCGv_vec d, TCGv_vec a)       \
+{                                                                                               \
+    TCGv_vec zero = tcg_const_zeros_vec_matching(tcg_ctx, d);                                   \
+    tcg_gen_cmp_vec(tcg_ctx, COND, vece, d, a, zero);                                           \
+    tcg_temp_free_vec(tcg_ctx, zero);                                                           \
+}                                                                                               \
+const GVecGen2 NAME##0_op[4] = {                                                                \
+    { .fniv = gen_##NAME##0_vec, .fno = gen_helper_gvec_##NAME##0_b,                            \
+      .opt_opc = vecop_list_cmp, .vece = MO_8 },                                                \
+    { .fniv = gen_##NAME##0_vec, .fno = gen_helper_gvec_##NAME##0_h,                            \
+      .opt_opc = vecop_list_cmp, .vece = MO_16 },                                               \
+    { .fniv = gen_##NAME##0_vec, .fni4 = gen_##NAME##0_i32,                                     \
+      .opt_opc = vecop_list_cmp, .vece = MO_32 },                                               \
+    { .fniv = gen_##NAME##0_vec, .fni8 = gen_##NAME##0_i64,                                     \
+      .opt_opc = vecop_list_cmp, .prefer_i64 = TCG_TARGET_REG_BITS == 64, .vece = MO_64 },      \
+};
+
+static const TCGOpcode vecop_list_cmp[] = { INDEX_op_cmp_vec, 0 };
+
+GEN_CMP0(ceq, TCG_COND_EQ)
+GEN_CMP0(cgt, TCG_COND_GT)
+GEN_CMP0(cge, TCG_COND_GE)
+GEN_CMP0(cle, TCG_COND_LE)
+GEN_CMP0(clt, TCG_COND_LT)
+
+#undef GEN_CMP0
+
 /* Note that while NEON does not support VMLA and VMLS as 64-bit ops,
  * these tables are shared with AArch64 which does support them.
  */
@@ -6576,6 +6615,21 @@ static int disas_neon_data_insn(DisasContext *s, uint32_t insn)
                 case NEON_2RM_VABS:
                     tcg_gen_gvec_abs(tcg_ctx, size, rd_ofs, rm_ofs, vec_size, vec_size);
                     break;
+                case NEON_2RM_VCEQ0:
+                    tcg_gen_gvec_2(tcg_ctx, rd_ofs, rm_ofs, vec_size, vec_size, &ceq0_op[size]);
+                    break;
+                case NEON_2RM_VCGT0:
+                    tcg_gen_gvec_2(tcg_ctx, rd_ofs, rm_ofs, vec_size, vec_size, &cgt0_op[size]);
+                    break;
+                case NEON_2RM_VCGE0:
+                    tcg_gen_gvec_2(tcg_ctx, rd_ofs, rm_ofs, vec_size, vec_size, &cge0_op[size]);
+                    break;
+                case NEON_2RM_VCLE0:
+                    tcg_gen_gvec_2(tcg_ctx, rd_ofs, rm_ofs, vec_size, vec_size, &cle0_op[size]);
+                    break;
+                case NEON_2RM_VCLT0:
+                    tcg_gen_gvec_2(tcg_ctx, rd_ofs, rm_ofs, vec_size, vec_size, &clt0_op[size]);
+                    break;
 
                 default:
                 elementwise:
@@ -6638,42 +6692,6 @@ static int disas_neon_data_insn(DisasContext *s, uint32_t insn)
                                 break;
                             default: abort();
                             }
-                            break;
-                        case NEON_2RM_VCGT0: case NEON_2RM_VCLE0:
-                            tmp2 = tcg_const_i32(tcg_ctx, 0);
-                            switch(size) {
-                            case 0: gen_helper_neon_cgt_s8(tcg_ctx, tmp, tmp, tmp2); break;
-                            case 1: gen_helper_neon_cgt_s16(tcg_ctx, tmp, tmp, tmp2); break;
-                            case 2: gen_helper_neon_cgt_s32(tcg_ctx, tmp, tmp, tmp2); break;
-                            default: abort();
-                            }
-                            tcg_temp_free_i32(tcg_ctx, tmp2);
-                            if (op == NEON_2RM_VCLE0) {
-                                tcg_gen_not_i32(tcg_ctx, tmp, tmp);
-                            }
-                            break;
-                        case NEON_2RM_VCGE0: case NEON_2RM_VCLT0:
-                            tmp2 = tcg_const_i32(tcg_ctx, 0);
-                            switch(size) {
-                            case 0: gen_helper_neon_cge_s8(tcg_ctx, tmp, tmp, tmp2); break;
-                            case 1: gen_helper_neon_cge_s16(tcg_ctx, tmp, tmp, tmp2); break;
-                            case 2: gen_helper_neon_cge_s32(tcg_ctx, tmp, tmp, tmp2); break;
-                            default: abort();
-                            }
-                            tcg_temp_free_i32(tcg_ctx, tmp2);
-                            if (op == NEON_2RM_VCLT0) {
-                                tcg_gen_not_i32(tcg_ctx, tmp, tmp);
-                            }
-                            break;
-                        case NEON_2RM_VCEQ0:
-                            tmp2 = tcg_const_i32(tcg_ctx, 0);
-                            switch(size) {
-                            case 0: gen_helper_neon_ceq_u8(tcg_ctx, tmp, tmp, tmp2); break;
-                            case 1: gen_helper_neon_ceq_u16(tcg_ctx, tmp, tmp, tmp2); break;
-                            case 2: gen_helper_neon_ceq_u32(tcg_ctx, tmp, tmp, tmp2); break;
-                            default: abort();
-                            }
-                            tcg_temp_free_i32(tcg_ctx, tmp2);
                             break;
                         case NEON_2RM_VCGT0_F:
                         {

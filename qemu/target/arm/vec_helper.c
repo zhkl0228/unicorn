@@ -1137,6 +1137,61 @@ void HELPER(gvec_ushl_h)(void *vd, void *vn, void *vm, uint32_t desc)
     clear_tail(d, opr_sz, simd_maxsz(desc));
 }
 
+#define DO_CMP0(NAME, TYPE, OP)                         \
+void HELPER(NAME)(void *vd, void *vn, uint32_t desc)    \
+{                                                       \
+    intptr_t i, opr_sz = simd_oprsz(desc);              \
+    TYPE *d = vd, *n = vn;                              \
+    for (i = 0; i < opr_sz / sizeof(TYPE); ++i) {       \
+        d[i] = -(n[i] OP 0);                            \
+    }                                                   \
+    clear_tail(d, opr_sz, simd_maxsz(desc));            \
+}
+
+DO_CMP0(gvec_ceq0_b, int8_t, ==)
+DO_CMP0(gvec_ceq0_h, int16_t, ==)
+DO_CMP0(gvec_cgt0_b, int8_t, >)
+DO_CMP0(gvec_cgt0_h, int16_t, >)
+DO_CMP0(gvec_cge0_b, int8_t, >=)
+DO_CMP0(gvec_cge0_h, int16_t, >=)
+DO_CMP0(gvec_cle0_b, int8_t, <=)
+DO_CMP0(gvec_cle0_h, int16_t, <=)
+DO_CMP0(gvec_clt0_b, int8_t, <)
+DO_CMP0(gvec_clt0_h, int16_t, <)
+
+#undef DO_CMP0
+
+/* Each pair of neighbours in the elements of vn, then of vm */
+#define DO_PAIR(NAME, TYPE, H, FUNC)                                    \
+void HELPER(NAME)(void *vd, void *vn, void *vm, uint32_t desc)          \
+{                                                                       \
+    intptr_t i, opr_sz = simd_oprsz(desc);                              \
+    intptr_t count = opr_sz / sizeof(TYPE);                             \
+    TYPE *d = vd, pairs[2 * 16 / sizeof(TYPE)];                         \
+    memcpy(pairs, vn, opr_sz);                                          \
+    memcpy(pairs + count, vm, opr_sz);                                  \
+    for (i = 0; i < count; ++i) {                                       \
+        d[H(i)] = FUNC(pairs[H(2 * i)], pairs[H(2 * i + 1)]);           \
+    }                                                                   \
+    clear_tail(d, opr_sz, simd_maxsz(desc));                            \
+}
+
+#define DO_ADD(N, M)  ((N) + (M))
+
+DO_PAIR(gvec_addp_b, uint8_t, H1, DO_ADD)
+DO_PAIR(gvec_addp_h, uint16_t, H2, DO_ADD)
+DO_PAIR(gvec_smaxp_b, int8_t, H1, MAX)
+DO_PAIR(gvec_smaxp_h, int16_t, H2, MAX)
+DO_PAIR(gvec_umaxp_b, uint8_t, H1, MAX)
+DO_PAIR(gvec_umaxp_h, uint16_t, H2, MAX)
+DO_PAIR(gvec_sminp_b, int8_t, H1, MIN)
+DO_PAIR(gvec_sminp_h, int16_t, H2, MIN)
+DO_PAIR(gvec_uminp_b, uint8_t, H1, MIN)
+DO_PAIR(gvec_uminp_h, uint16_t, H2, MIN)
+
+#undef DO_ADD
+#undef DO_PAIR
+
 /*
  * 8x8->8 polynomial multiply.
  *

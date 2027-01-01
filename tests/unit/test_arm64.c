@@ -1660,6 +1660,87 @@ static void test_arm64_dc_zva_on_written_page(void)
     }
 }
 
+static int64_t test_arm64_element(const uint8_t *v, int size, int i, bool sign)
+{
+    uint64_t x = 0;
+    for (int b = 0; b < 1 << size; b++) {
+        x |= (uint64_t)v[(i << size) + b] << (8 * b);
+    }
+    int shift = 64 - (8 << size);
+    return sign ? (int64_t)(x << shift) >> shift : (int64_t)x;
+}
+
+// The comparisons of integers with zero, and the operations on neighbours
+static void test_arm64_neon_cmp0_pairwise(void)
+{
+    // cmgt, cmge, cmeq, cmle, cmlt (zero), addp, smaxp, umaxp, sminp, uminp
+    const uint32_t ops[] = {0x0e208800, 0x2e208800, 0x0e209800, 0x2e209800,
+                            0x0e20a800, 0x0e20bc00, 0x0e20a400, 0x2e20a400,
+                            0x0e20ac00, 0x2e20ac00};
+    uint64_t seed = 88172645463325252ULL;
+    uc_engine *uc;
+
+    OK(uc_open(UC_ARCH_ARM64, UC_MODE_ARM, &uc));
+    OK(uc_mem_map(uc, code_start, 0x1000, UC_PROT_ALL));
+    for (int test = 0; test < 10 * 4 * 2 * 3 * 4; test++) {
+        int op = test % 10, size = test / 10 % 4, q = test / 40 % 2;
+        int regs = test / 80 % 3; // rd: another one, rn or rm
+        int count = (8 << q) >> size, rd = regs == 0 ? 0 : regs;
+        uint8_t v[3][16], actual[16], expected[16] = {0};
+        uint32_t insn = ops[op] | q << 30 | size << 22 | 1 << 5 | rd;
+
+        if (op >= 5) {
+            insn |= 2 << 16;
+        }
+        if (size == 3 && (!q || op > 5)) {
+            continue; // there is none
+        }
+        for (int i = 0; i < 48; i++) {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            // often 0 or an extreme value
+            v[i / 16][i % 16] = seed >> 60 < 6   ? 0
+                                : seed >> 60 < 8 ? 0x80
+                                : seed >> 60 < 9 ? 0x7f
+                                                 : seed >> 24;
+        }
+        for (int i = 0; i < count; i++) {
+            int64_t r;
+            if (op < 5) {
+                int64_t a = test_arm64_element(v[1], size, i, true);
+                r = -(op == 0   ? a > 0
+                      : op == 1 ? a >= 0
+                      : op == 2 ? a == 0
+                      : op == 3 ? a <= 0
+                                : a < 0);
+            } else {
+                bool sign = op == 6 || op == 8;
+                const uint8_t *from = v[i < count / 2 ? 1 : 2];
+                int64_t a = test_arm64_element(from, size, i * 2 % count, sign);
+                int64_t b =
+                    test_arm64_element(from, size, i * 2 % count + 1, sign);
+                r = op == 5 ? (int64_t)((uint64_t)a + (uint64_t)b)
+                    : op < 8 ? (a > b ? a : b)
+                             : (a < b ? a : b);
+            }
+            for (int b = 0; b < 1 << size; b++) {
+                expected[(i << size) + b] = (uint64_t)r >> (8 * b);
+            }
+        }
+        OK(uc_mem_write(uc, code_start, &insn, 4));
+        OK(uc_ctl_remove_cache(uc, code_start, code_start + 4));
+        for (int i = 0; i < 3; i++) {
+            OK(uc_reg_write(uc, UC_ARM64_REG_Q0 + i, v[i]));
+        }
+        OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+        OK(uc_reg_read(uc, UC_ARM64_REG_Q0 + rd, actual));
+        TEST_CHECK(memcmp(actual, expected, 16) == 0);
+        TEST_MSG("insn %08x", insn);
+    }
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1705,4 +1786,5 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_on_written_page", test_arm64_code_on_written_page},
              {"test_arm64_dc_zva_on_written_page",
               test_arm64_dc_zva_on_written_page},
+             {"test_arm64_neon_cmp0_pairwise", test_arm64_neon_cmp0_pairwise},
              {NULL, NULL}};

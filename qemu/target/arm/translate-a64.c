@@ -616,6 +616,15 @@ static void gen_gvec_op2i(DisasContext *s, bool is_q, int rd,
                     is_q ? 16 : 8, vec_full_reg_size(s), imm, gvec_op);
 }
 
+/* Expand a 2-operand AdvSIMD vector operation using an op descriptor.  */
+static void gen_gvec_op2(DisasContext *s, bool is_q, int rd,
+                         int rn, const GVecGen2 *gvec_op)
+{
+    TCGContext *tcg_ctx = s->uc->tcg_ctx;
+    tcg_gen_gvec_2(tcg_ctx, vec_full_reg_offset(s, rd), vec_full_reg_offset(s, rn),
+                   is_q ? 16 : 8, vec_full_reg_size(s), gvec_op);
+}
+
 /* Expand a 3-operand AdvSIMD vector operation using an op descriptor.  */
 static void gen_gvec_op3(DisasContext *s, bool is_q, int rd,
                          int rn, int rm, const GVecGen3 *gvec_op)
@@ -11237,7 +11246,7 @@ static void disas_simd_3same_logic(DisasContext *s, uint32_t insn)
 
 /* Pairwise op subgroup of C3.6.16.
  *
- * This is called directly or via the handle_3same_float for float pairwise
+ * This is called directly for integers of 32 and 64 bits or via the handle_3same_float for float pairwise
  * operations where the opcode and size are calculated differently.
  */
 static void handle_simd_3same_pair(DisasContext *s, int is_q, int u, int opcode,
@@ -11311,7 +11320,6 @@ static void handle_simd_3same_pair(DisasContext *s, int is_q, int u, int opcode,
         for (pass = 0; pass < maxpass; pass++) {
             TCGv_i32 tcg_op1 = tcg_temp_new_i32(tcg_ctx);
             TCGv_i32 tcg_op2 = tcg_temp_new_i32(tcg_ctx);
-            NeonGenTwoOpFn *genfn = NULL;
             int passreg = pass < (maxpass / 2) ? rn : rm;
             int passelt = (is_q && (pass & 1)) ? 2 : 0;
 
@@ -11321,35 +11329,22 @@ static void handle_simd_3same_pair(DisasContext *s, int is_q, int u, int opcode,
 
             switch (opcode) {
             case 0x17: /* ADDP */
-            {
-                static NeonGenTwoOpFn * const fns[3] = {
-                    gen_helper_neon_padd_u8,
-                    gen_helper_neon_padd_u16,
-                    tcg_gen_add_i32,
-                };
-                genfn = fns[size];
+                tcg_gen_add_i32(tcg_ctx, tcg_res[pass], tcg_op1, tcg_op2);
                 break;
-            }
             case 0x14: /* SMAXP, UMAXP */
-            {
-                static NeonGenTwoOpFn * const fns[3][2] = {
-                    { gen_helper_neon_pmax_s8, gen_helper_neon_pmax_u8 },
-                    { gen_helper_neon_pmax_s16, gen_helper_neon_pmax_u16 },
-                    { tcg_gen_smax_i32, tcg_gen_umax_i32 },
-                };
-                genfn = fns[size][u];
+                if (u) {
+                    tcg_gen_umax_i32(tcg_ctx, tcg_res[pass], tcg_op1, tcg_op2);
+                } else {
+                    tcg_gen_smax_i32(tcg_ctx, tcg_res[pass], tcg_op1, tcg_op2);
+                }
                 break;
-            }
             case 0x15: /* SMINP, UMINP */
-            {
-                static NeonGenTwoOpFn * const fns[3][2] = {
-                    { gen_helper_neon_pmin_s8, gen_helper_neon_pmin_u8 },
-                    { gen_helper_neon_pmin_s16, gen_helper_neon_pmin_u16 },
-                    { tcg_gen_smin_i32, tcg_gen_umin_i32 },
-                };
-                genfn = fns[size][u];
+                if (u) {
+                    tcg_gen_umin_i32(tcg_ctx, tcg_res[pass], tcg_op1, tcg_op2);
+                } else {
+                    tcg_gen_smin_i32(tcg_ctx, tcg_res[pass], tcg_op1, tcg_op2);
+                }
                 break;
-            }
             /* The FP operations are all on single floats (32 bit) */
             case 0x58: /* FMAXNMP */
                 gen_helper_vfp_maxnums(tcg_ctx, tcg_res[pass], tcg_op1, tcg_op2, fpst);
@@ -11368,11 +11363,6 @@ static void handle_simd_3same_pair(DisasContext *s, int is_q, int u, int opcode,
                 break;
             default:
                 g_assert_not_reached();
-            }
-
-            /* FP ops called directly, otherwise call now */
-            if (genfn) {
-                genfn(tcg_ctx, tcg_res[pass], tcg_op1, tcg_op2);
             }
 
             tcg_temp_free_i32(tcg_ctx, tcg_op1);
@@ -11788,6 +11778,23 @@ static void disas_simd_three_reg_same(DisasContext *s, uint32_t insn)
                 unallocated_encoding(s);
                 return;
             }
+        }
+        if (size < 2) {
+            static gen_helper_gvec_3 * const addp[2] = { gen_helper_gvec_addp_b, gen_helper_gvec_addp_h };
+            static gen_helper_gvec_3 * const maxp[2][2] = {
+                { gen_helper_gvec_smaxp_b, gen_helper_gvec_umaxp_b },
+                { gen_helper_gvec_smaxp_h, gen_helper_gvec_umaxp_h },
+            };
+            static gen_helper_gvec_3 * const minp[2][2] = {
+                { gen_helper_gvec_sminp_b, gen_helper_gvec_uminp_b },
+                { gen_helper_gvec_sminp_h, gen_helper_gvec_uminp_h },
+            };
+
+            if (fp_access_check(s)) {
+                gen_gvec_op3_ool(s, is_q, rd, rn, rm, 0,
+                                 opcode == 0x17 ? addp[size] : opcode == 0x14 ? maxp[size][u] : minp[size][u]);
+            }
+            return;
         }
         handle_simd_3same_pair(s, is_q, u, opcode, size, rn, rm, rd);
         break;
@@ -12719,6 +12726,15 @@ static void disas_simd_two_reg_misc(DisasContext *s, uint32_t insn)
             gen_gvec_fn2(s, is_q, rd, rn, tcg_gen_gvec_abs, size);
         }
         return;
+    case 0x8: /* CMGT, CMGE */
+        gen_gvec_op2(s, is_q, rd, rn, u ? &cge0_op[size] : &cgt0_op[size]);
+        return;
+    case 0x9: /* CMEQ, CMLE */
+        gen_gvec_op2(s, is_q, rd, rn, u ? &cle0_op[size] : &ceq0_op[size]);
+        return;
+    case 0xa: /* CMLT */
+        gen_gvec_op2(s, is_q, rd, rn, &clt0_op[size]);
+        return;
     }
 
     if (size == 3) {
@@ -12749,29 +12765,12 @@ static void disas_simd_two_reg_misc(DisasContext *s, uint32_t insn)
         for (pass = 0; pass < (is_q ? 4 : 2); pass++) {
             TCGv_i32 tcg_op = tcg_temp_new_i32(tcg_ctx);
             TCGv_i32 tcg_res = tcg_temp_new_i32(tcg_ctx);
-            TCGCond cond;
 
             read_vec_element_i32(s, tcg_op, rn, pass, MO_32);
 
             if (size == 2) {
                 /* Special cases for 32 bit elements */
                 switch (opcode) {
-                case 0xa: /* CMLT */
-                    /* 32 bit integer comparison against zero, result is
-                     * test ? (2^32 - 1) : 0. We implement via setcond(test)
-                     * and inverting.
-                     */
-                    cond = TCG_COND_LT;
-                do_cmop:
-                    tcg_gen_setcondi_i32(tcg_ctx, cond, tcg_res, tcg_op, 0);
-                    tcg_gen_neg_i32(tcg_ctx, tcg_res, tcg_res);
-                    break;
-                case 0x8: /* CMGT, CMGE */
-                    cond = u ? TCG_COND_GE : TCG_COND_GT;
-                    goto do_cmop;
-                case 0x9: /* CMEQ, CMLE */
-                    cond = u ? TCG_COND_LE : TCG_COND_EQ;
-                    goto do_cmop;
                 case 0x4: /* CLS */
                     if (u) {
                         tcg_gen_clzi_i32(tcg_ctx, tcg_res, tcg_op, 32);
@@ -12866,36 +12865,6 @@ static void disas_simd_two_reg_misc(DisasContext *s, uint32_t insn)
                     };
                     genfn = fns[size][u];
                     genfn(tcg_ctx, tcg_res, tcg_ctx->cpu_env, tcg_op);
-                    break;
-                }
-                case 0x8: /* CMGT, CMGE */
-                case 0x9: /* CMEQ, CMLE */
-                case 0xa: /* CMLT */
-                {
-                    static NeonGenTwoOpFn * const fns[3][2] = {
-                        { gen_helper_neon_cgt_s8, gen_helper_neon_cgt_s16 },
-                        { gen_helper_neon_cge_s8, gen_helper_neon_cge_s16 },
-                        { gen_helper_neon_ceq_u8, gen_helper_neon_ceq_u16 },
-                    };
-                    NeonGenTwoOpFn *genfn;
-                    int comp;
-                    bool reverse;
-                    TCGv_i32 tcg_zero = tcg_const_i32(tcg_ctx, 0);
-
-                    /* comp = index into [CMGT, CMGE, CMEQ, CMLE, CMLT] */
-                    comp = (opcode - 0x8) * 2 + u;
-                    /* ...but LE, LT are implemented as reverse GE, GT */
-                    reverse = (comp > 2);
-                    if (reverse) {
-                        comp = 4 - comp;
-                    }
-                    genfn = fns[comp][size];
-                    if (reverse) {
-                        genfn(tcg_ctx, tcg_res, tcg_zero, tcg_op);
-                    } else {
-                        genfn(tcg_ctx, tcg_res, tcg_op, tcg_zero);
-                    }
-                    tcg_temp_free_i32(tcg_ctx, tcg_zero);
                     break;
                 }
                 case 0x4: /* CLS, CLZ */
