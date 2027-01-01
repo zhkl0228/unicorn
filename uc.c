@@ -569,6 +569,7 @@ uc_err uc_close(uc_engine *uc)
     }
 
     free(uc->mapped_blocks);
+    g_free(uc->unused_pages);
 
     g_tree_destroy(uc->ctl_exits);
 
@@ -928,6 +929,9 @@ uc_err uc_mem_read(uc_engine *uc, uint64_t address, void *_bytes, uint64_t size)
         restore_jit_state(uc);
         return UC_ERR_READ_UNMAPPED;
     }
+    if (uc->unused_count) {
+        uc_use_pages(uc, address, size);
+    }
 
     // memory area can overlap adjacent memory blocks
     while (count < size) {
@@ -967,6 +971,9 @@ uc_err uc_mem_write(uc_engine *uc, uint64_t address, const void *_bytes,
     if (!check_mem_area(uc, address, size)) {
         restore_jit_state(uc);
         return UC_ERR_WRITE_UNMAPPED;
+    }
+    if (uc->unused_count) {
+        uc_use_pages(uc, address, size);
     }
 
     // memory area can overlap adjacent memory blocks
@@ -1319,6 +1326,98 @@ UNICORN_EXPORT
 bool uc_emu_interrupted(uc_engine *uc)
 {
     return uc->interrupted;
+}
+
+// Unidbg: the index of the first of the unused pages that do not end before the address
+static size_t unused_index(struct uc_struct *uc, uint64_t address)
+{
+    size_t low = 0, high = uc->unused_count, middle;
+
+    while (low < high) {
+        middle = low + (high - low) / 2;
+        if (uc->unused_pages[middle].last < address) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+static void unused_insert(struct uc_struct *uc, size_t index, const UnusedPages *pages)
+{
+    if (uc->unused_count == uc->unused_capacity) {
+        uc->unused_capacity = uc->unused_capacity ? uc->unused_capacity * 2 : 64;
+        uc->unused_pages = g_realloc(uc->unused_pages, uc->unused_capacity * sizeof(UnusedPages));
+    }
+    memmove(&uc->unused_pages[index + 1], &uc->unused_pages[index], (uc->unused_count - index) * sizeof(UnusedPages));
+    uc->unused_pages[index] = *pages;
+    uc->unused_count++;
+}
+
+// Unidbg: has the pages from begin to last as used
+static void unused_remove(struct uc_struct *uc, uint64_t begin, uint64_t last)
+{
+    size_t first = unused_index(uc, begin), end = first;
+    UnusedPages after;
+
+    if (first < uc->unused_count && uc->unused_pages[first].begin < begin) {
+        after = uc->unused_pages[first];
+        if (after.last > last) { // the pages are in the middle
+            after.begin = last + 1;
+            unused_insert(uc, first + 1, &after);
+        }
+        uc->unused_pages[first].last = begin - 1;
+        end = ++first;
+    }
+    while (end < uc->unused_count && uc->unused_pages[end].last <= last) {
+        end++;
+    }
+    if (end < uc->unused_count && uc->unused_pages[end].begin <= last) {
+        uc->unused_pages[end].begin = last + 1;
+    }
+    memmove(&uc->unused_pages[first], &uc->unused_pages[end], (uc->unused_count - end) * sizeof(UnusedPages));
+    uc->unused_count -= end - first;
+}
+
+void uc_use_pages(struct uc_struct *uc, uint64_t address, uint64_t size)
+{
+    uint64_t last = address + size - 1, page;
+    UnusedPages pages;
+    size_t index;
+
+    while ((index = unused_index(uc, address)) < uc->unused_count) {
+        pages = uc->unused_pages[index];
+        if (pages.begin > last) {
+            break;
+        }
+        page = MAX(pages.begin, address & ~(uint64_t)uc->target_page_align);
+        // Before the callback, which may read and write the page
+        unused_remove(uc, page, page | uc->target_page_align);
+        JIT_CALLBACK_GUARD(pages.callback(uc, page, pages.user_data));
+    }
+}
+
+UNICORN_EXPORT
+uc_err uc_mem_first_use(uc_engine *uc, uint64_t address, uint64_t size,
+                        uc_cb_first_use_t callback, void *user_data)
+{
+    UnusedPages pages = {address, address + size - 1, callback, user_data};
+
+    UC_INIT(uc);
+
+    if (size == 0 || ((address | size) & uc->target_page_align) != 0 || pages.last < address) {
+        restore_jit_state(uc);
+        return UC_ERR_ARG;
+    }
+    unused_remove(uc, address, pages.last);
+    if (callback != NULL) {
+        unused_insert(uc, unused_index(uc, address), &pages);
+        // The guest has the addresses of pages that it used before
+        uc->tcg_flush_tlb_range(uc, address, size);
+    }
+    restore_jit_state(uc);
+    return UC_ERR_OK;
 }
 
 // return target index where a memory region at the address exists, or could be
@@ -1811,6 +1910,8 @@ uc_err uc_mem_unmap(struct uc_struct *uc, uint64_t address, uint64_t size)
         restore_jit_state(uc);
         return UC_ERR_NOMEM;
     }
+
+    unused_remove(uc, address, address + size - 1);
 
     if (uc->snapshot_level > 0) {
         uc_err res = uc_mem_unmap_snapshot(uc, address, size, NULL);

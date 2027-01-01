@@ -481,6 +481,15 @@ typedef bool (*uc_cb_eventmem_t)(uc_engine *uc, uc_mem_type type,
                                  void *user_data);
 
 /*
+  Unidbg: callback function of uc_mem_first_use()
+
+  @address: of the page that is used
+  @user_data: user data passed to uc_mem_first_use()
+*/
+typedef void (*uc_cb_first_use_t)(uc_engine *uc, uint64_t address,
+                                  void *user_data);
+
+/*
   Memory region mapped by uc_mem_map() and uc_mem_map_ptr()
   Retrieve the list of memory regions with uc_mem_regions()
 */
@@ -1192,6 +1201,28 @@ uc_err uc_mem_map(uc_engine *uc, uint64_t address, uint64_t size,
 UNICORN_EXPORT
 uc_err uc_mem_map_ptr(uc_engine *uc, uint64_t address, uint64_t size,
                       uint32_t perms, void *ptr);
+
+/*
+ Unidbg: have a callback called before the guest, uc_mem_read() or uc_mem_write()
+ first uses a page, for it to give the page its content, so that nobody has to make
+ the content of pages that are never used. It is called once for each page that is
+ mapped, and may have pages that it gives their content along with this one as used,
+ by this function without a callback. It maps and unmaps nothing.
+
+ @uc: handle returned by uc_open()
+ @address: of the first page, which must be aligned to 4KB, or this will return with
+    UC_ERR_ARG error.
+ @size: of the pages, which must be a multiple of 4KB, or this will return with
+    UC_ERR_ARG error.
+ @callback: to be called, or NULL for pages that are used as they are
+ @user_data: passed to the callback
+
+ @return UC_ERR_OK on success, or other value on failure (refer to uc_err enum
+   for detailed error).
+*/
+UNICORN_EXPORT
+uc_err uc_mem_first_use(uc_engine *uc, uint64_t address, uint64_t size,
+                        uc_cb_first_use_t callback, void *user_data);
 
 /*
  Map MMIO in for emulation.

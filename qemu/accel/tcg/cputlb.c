@@ -875,9 +875,7 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
                              hwaddr paddr, MemTxAttrs attrs, int prot,
                              int mmu_idx, target_ulong size)
 {
-#ifdef TARGET_ARM
     struct uc_struct *uc = cpu->uc;
-#endif
     CPUArchState *env = cpu->env_ptr;
     CPUTLB *tlb = env_tlb(env);
     CPUTLBDesc *desc = &tlb->d[mmu_idx];
@@ -903,6 +901,11 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
     }
     vaddr_page = vaddr & TARGET_PAGE_MASK;
     paddr_page = paddr & TARGET_PAGE_MASK;
+
+    /* Unidbg: what the page is to have before it is in the TLB, which each access of the guest looks at */
+    if (unlikely(uc->unused_count)) {
+        uc_use_pages(uc, paddr_page, TARGET_PAGE_SIZE);
+    }
 
     section = address_space_translate_for_iotlb(cpu, asidx, paddr_page,
                                                 &xlat, &sz, attrs, &prot);

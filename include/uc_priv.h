@@ -286,6 +286,14 @@ static inline bool _hook_exists_bounded(struct list_item *cur, uint64_t addr)
 typedef struct TargetPageBits TargetPageBits;
 typedef struct TCGContext TCGContext;
 
+// Unidbg: pages that nobody has used, see uc_mem_first_use
+typedef struct UnusedPages {
+    uint64_t begin;
+    uint64_t last; // address
+    uc_cb_first_use_t callback;
+    void *user_data;
+} UnusedPages;
+
 struct uc_struct {
     uc_arch arch;
     uc_mode mode;
@@ -487,7 +495,14 @@ struct uc_struct {
     // Unidbg: SVE code was translated. Before that the registers of SVE only have the bits of the vector registers, which
     // the ones that contexts copy then are
     bool sve_used;
+    // Unidbg: by their addresses, none of them twice
+    UnusedPages *unused_pages;
+    size_t unused_count;
+    size_t unused_capacity;
 };
+
+// Unidbg: calls the callbacks of the pages with these addresses that nobody has used
+void uc_use_pages(struct uc_struct *uc, uint64_t address, uint64_t size);
 
 // Metadata stub for the variable-size cpu context used with uc_context_*()
 struct uc_context {

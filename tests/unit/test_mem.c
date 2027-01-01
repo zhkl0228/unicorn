@@ -899,6 +899,156 @@ static void test_read_prot_each_time(void)
     OK(uc_close(uc));
 }
 
+#define USED_PAGES 64
+#define USED_BASE 0x100000
+#define USED_CODE 0x10000
+
+typedef struct {
+    uint8_t *memory;
+    bool unused[USED_PAGES];
+    uint64_t values[USED_PAGES]; /* that each word of a page has, or gets at its first use */
+    int together;                /* pages that a callback gives their content */
+    int calls;
+} test_first_use_model;
+
+static void test_first_use_callback(uc_engine *uc, uint64_t address, void *user_data)
+{
+    test_first_use_model *model = user_data;
+    int page = (address - USED_BASE) / 0x1000, end, i;
+
+    TEST_CHECK((address & 0xfff) == 0 && model->unused[page]);
+    model->calls++;
+    end = page + model->together > USED_PAGES ? USED_PAGES : page + model->together;
+    for (; page < end; page++) {
+        if (model->unused[page]) {
+            for (i = 0; i < 0x1000; i += 8) {
+                memcpy(model->memory + page * 0x1000 + i, &model->values[page], 8);
+            }
+            model->unused[page] = false;
+        }
+    }
+    if (model->together > 1) {
+        OK(uc_mem_first_use(uc, address, USED_BASE + end * 0x1000ull - address, NULL, NULL));
+    }
+}
+
+/* A page gets its content right before the first of any accesses */
+static void test_first_use(void)
+{
+    static const uint32_t codes[] = {
+        0xf9400020, /* ldr x0, [x1] */
+        0xf9000020, /* str x0, [x1] */
+        0xc85f7c20, /* ldxr x0, [x1] */
+        0xf8e00020, /* ldaddal x0, x0, [x1] */
+        0xd50b7421, /* dc zva, x1 */
+        0xa9400021, /* ldp x1, x0, [x1] */
+    };
+    test_first_use_model model = {0};
+    uc_engine *uc;
+    uint32_t seed = 1, ret = 0xd65f03c0;
+    uint64_t address, value, got, next = 0x5000000000000000, lr = USED_CODE + 0x800;
+    int round, page, pages, i, op, calls;
+
+    model.memory = calloc(USED_PAGES, 0x1000);
+    OK(uc_open(UC_ARCH_ARM64, UC_MODE_ARM, &uc));
+    OK(uc_ctl_set_cpu_model(uc, UC_CPU_ARM64_MAX));
+    OK(uc_ctl_set_page_size(uc, 0x1000));
+    OK(uc_mem_map(uc, USED_CODE, 0x1000, UC_PROT_ALL));
+    OK(uc_mem_write(uc, USED_CODE, codes, sizeof(codes)));
+    OK(uc_reg_write(uc, UC_ARM64_REG_LR, &lr));
+    OK(uc_mem_map_ptr(uc, USED_BASE, USED_PAGES * 0x1000, UC_PROT_ALL, model.memory));
+    uc_assert_err(UC_ERR_ARG, uc_mem_first_use(uc, USED_BASE + 8, 0x1000, test_first_use_callback, &model));
+    uc_assert_err(UC_ERR_ARG, uc_mem_first_use(uc, USED_BASE, 0, test_first_use_callback, &model));
+    for (round = 0; round < 20000; round++) {
+        page = test_split_random(&seed, USED_PAGES);
+        pages = 1 + test_split_random(&seed, 12);
+        pages = pages > USED_PAGES - page ? USED_PAGES - page : pages;
+        address = USED_BASE + page * 0x1000;
+        calls = model.calls + model.unused[page];
+        op = test_split_random(&seed, 16);
+        switch (op) {
+        case 0: /* they get another content */
+        case 1:
+            model.together = 1 + test_split_random(&seed, 4);
+            OK(uc_mem_first_use(uc, address, pages * 0x1000, test_first_use_callback, &model));
+            for (i = page; i < page + pages; i++) {
+                model.unused[i] = true;
+                model.values[i] = next++;
+            }
+            break;
+        case 2: /* they stay as they are */
+            OK(uc_mem_first_use(uc, address, pages * 0x1000, NULL, NULL));
+            for (i = page; i < page + pages; i++) {
+                if (model.unused[i]) {
+                    model.unused[i] = false;
+                    memcpy(&model.values[i], model.memory + i * 0x1000, 8);
+                }
+            }
+            break;
+        case 3:
+            OK(uc_mem_unmap(uc, address, pages * 0x1000));
+            memset(model.memory + page * 0x1000, 0, pages * 0x1000);
+            OK(uc_mem_map_ptr(uc, address, pages * 0x1000, UC_PROT_ALL, model.memory + page * 0x1000));
+            for (i = page; i < page + pages; i++) {
+                model.unused[i] = false;
+                model.values[i] = 0;
+            }
+            break;
+        case 4: /* no use */
+            OK(uc_mem_protect(uc, address, pages * 0x1000, UC_PROT_READ));
+            OK(uc_mem_protect(uc, address, pages * 0x1000, UC_PROT_ALL));
+            break;
+        case 5: /* the last word of a page and the first one of the next */
+            i = page + 1 < USED_PAGES ? page + 1 : page;
+            OK(uc_mem_read(uc, USED_BASE + i * 0x1000 - 4, &got, 8));
+            TEST_CHECK(!model.unused[i] && !model.unused[i - 1]);
+            TEST_CHECK((uint32_t)got == model.values[i - 1] >> 32 && got >> 32 == (uint32_t)model.values[i]);
+            break;
+        case 6:
+            OK(uc_mem_write(uc, address, &model.values[page], 8));
+            TEST_CHECK(!model.unused[page] && model.calls == calls);
+            break;
+        case 7: /* code */
+            OK(uc_mem_write(uc, address + 0x10, &ret, 4));
+            OK(uc_emu_start(uc, address + 0x10, lr, 0, 0));
+            OK(uc_mem_write(uc, address + 0x10, &model.values[page], 8));
+            TEST_CHECK(!model.unused[page] && model.calls == calls);
+            break;
+        default:
+            i = op % 6;
+            value = next++;
+            got = address + test_split_random(&seed, 0x100) * 8;
+            if (i == 4) {
+                got = address + 0xe00;
+            }
+            OK(uc_reg_write(uc, UC_ARM64_REG_X1, &got));
+            OK(uc_reg_write(uc, UC_ARM64_REG_X0, i == 1 ? &model.values[page] : &value));
+            OK(uc_emu_start(uc, USED_CODE + i * 4, USED_CODE + i * 4 + 4, 0, 0));
+            TEST_CHECK(!model.unused[page] && model.calls == calls);
+            if (i != 1 && i != 4) {
+                OK(uc_reg_read(uc, UC_ARM64_REG_X0, &value));
+                TEST_CHECK(value == model.values[page]);
+            }
+            /* back to what the page had */
+            if (i >= 3) {
+                for (value = 0; value < 0x1000; value += 8) {
+                    memcpy(model.memory + page * 0x1000 + value, &model.values[page], 8);
+                }
+            }
+            break;
+        }
+    }
+    for (page = 0; page < USED_PAGES; page++) {
+        for (i = 0; i < 0x1000; i += 0x7f8) {
+            OK(uc_mem_read(uc, USED_BASE + page * 0x1000 + i, &got, 8));
+            TEST_CHECK(got == model.values[page]);
+            TEST_MSG("page %d + 0x%x: 0x%" PRIx64 " != 0x%" PRIx64, page, i, got, model.values[page]);
+        }
+    }
+    OK(uc_close(uc));
+    free(model.memory);
+}
+
 TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_map_wrapping", test_map_wrapping},
              {"test_mem_protect", test_mem_protect},
@@ -922,4 +1072,5 @@ TEST_LIST = {{"test_map_correct", test_map_correct},
              {"test_split_regions", test_split_regions},
              {"test_guest_map", test_guest_map},
              {"test_read_prot_each_time", test_read_prot_each_time},
+             {"test_first_use", test_first_use},
              {NULL, NULL}};
