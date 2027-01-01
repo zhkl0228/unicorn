@@ -504,6 +504,16 @@ typedef enum TCGTempVal {
     TEMP_VAL_CONST,
 } TCGTempVal;
 
+/* Unidbg: what tcg_optimize knows about a temporary. Outside of it, and for
+   the ones it has not met in a block, that is nothing, see tcg_temp_alloc */
+typedef struct TCGTempInfo {
+    struct TCGTemp *prev_copy;
+    struct TCGTemp *next_copy;
+    tcg_target_ulong val;
+    tcg_target_ulong mask;
+    bool is_const;
+} TCGTempInfo;
+
 typedef struct TCGTemp {
     TCGReg reg:8;
     TCGTempVal val_type:8;
@@ -532,7 +542,11 @@ typedef struct TCGTemp {
        One word worth of integer data, and one pointer to data
        allocated separately.  */
     uintptr_t state;
-    void *state_ptr;
+    union {
+        void *state_ptr;
+        TCGRegSet pref; /* Unidbg: of liveness_pass_1 */
+    };
+    TCGTempInfo info;
 } TCGTemp;
 
 typedef struct TCGContext TCGContext;
@@ -843,6 +857,20 @@ static inline size_t temp_idx(TCGContext *tcg_ctx, TCGTemp *ts)
     ptrdiff_t n = ts - tcg_ctx->temps;
     tcg_debug_assert(n >= 0 && n < tcg_ctx->nb_temps);
     return n;
+}
+
+/* Unidbg: takes the lowest member of SET from it, or returns -1. WORD, which starts at 0, is where the search is */
+static inline int temp_set_take(TCGTempSet *set, int words, int *word)
+{
+    for (; *word < words; ++*word) {
+        unsigned long l = set->l[*word];
+
+        if (l != 0) {
+            set->l[*word] = l & (l - 1);
+            return *word * BITS_PER_LONG + ctzl(l);
+        }
+    }
+    return -1;
 }
 
 static inline TCGArg temp_arg(TCGTemp *ts)

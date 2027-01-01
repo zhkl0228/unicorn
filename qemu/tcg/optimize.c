@@ -35,20 +35,12 @@
         glue(glue(case INDEX_op_, x), _i64):    \
         glue(glue(case INDEX_op_, x), _vec)
 
-struct tcg_temp_info {
-    bool is_const;
-    TCGTemp *prev_copy;
-    TCGTemp *next_copy;
-    tcg_target_ulong val;
-    tcg_target_ulong mask;
-};
-
-static inline struct tcg_temp_info *ts_info(TCGTemp *ts)
+static inline TCGTempInfo *ts_info(TCGTemp *ts)
 {
-    return ts->state_ptr;
+    return &ts->info;
 }
 
-static inline struct tcg_temp_info *arg_info(TCGArg arg)
+static inline TCGTempInfo *arg_info(TCGArg arg)
 {
     return ts_info(arg_temp(arg));
 }
@@ -71,9 +63,9 @@ static inline bool ts_is_copy(TCGTemp *ts)
 /* Reset TEMP's state, possibly removing the temp for the list of copies.  */
 static void reset_ts(TCGTemp *ts)
 {
-    struct tcg_temp_info *ti = ts_info(ts);
-    struct tcg_temp_info *pi = ts_info(ti->prev_copy);
-    struct tcg_temp_info *ni = ts_info(ti->next_copy);
+    TCGTempInfo *ti = ts_info(ts);
+    TCGTempInfo *pi = ts_info(ti->prev_copy);
+    TCGTempInfo *ni = ts_info(ti->next_copy);
 
     ni->prev_copy = ti->prev_copy;
     pi->next_copy = ti->next_copy;
@@ -88,27 +80,20 @@ static void reset_temp(TCGArg arg)
     reset_ts(arg_temp(arg));
 }
 
-/* Initialize and activate a temporary.  */
-static void init_ts_info(TCGContext *tcg_ctx, struct tcg_temp_info *infos,
-                         TCGTempSet *temps_used, TCGTemp *ts)
+/* Unidbg: forget all about the temporaries that were met in a basic block */
+static void forget_temps(TCGContext *s, TCGTempSet *temps_met)
 {
-    size_t idx = temp_idx(tcg_ctx, ts);
-    if (!test_bit(idx, temps_used->l)) {
-        struct tcg_temp_info *ti = &infos[idx];
+    int i, word = 0;
 
-        ts->state_ptr = ti;
+    while ((i = temp_set_take(temps_met, BITS_TO_LONGS(s->nb_temps), &word)) >= 0) {
+        TCGTemp *ts = &s->temps[i];
+        TCGTempInfo *ti = ts_info(ts);
+
         ti->next_copy = ts;
         ti->prev_copy = ts;
         ti->is_const = false;
         ti->mask = -1;
-        set_bit(idx, temps_used->l);
     }
-}
-
-static void init_arg_info(TCGContext *tcg_ctx, struct tcg_temp_info *infos,
-                          TCGTempSet *temps_used, TCGArg arg)
-{
-    init_ts_info(tcg_ctx, infos, temps_used, arg_temp(arg));
 }
 
 static TCGTemp *find_better_copy(TCGContext *s, TCGTemp *ts)
@@ -171,7 +156,7 @@ static void tcg_opt_gen_movi(TCGContext *s, TCGOp *op, TCGArg dst, TCGArg val)
     const TCGOpDef *def;
     TCGOpcode new_op;
     tcg_target_ulong mask;
-    struct tcg_temp_info *di = arg_info(dst);
+    TCGTempInfo *di = arg_info(dst);
 
     def = &s->tcg_op_defs[op->opc];
     if (def->flags & TCG_OPF_VECTOR) {
@@ -202,8 +187,8 @@ static void tcg_opt_gen_mov(TCGContext *s, TCGOp *op, TCGArg dst, TCGArg src)
     TCGTemp *dst_ts = arg_temp(dst);
     TCGTemp *src_ts = arg_temp(src);
     const TCGOpDef *def;
-    struct tcg_temp_info *di;
-    struct tcg_temp_info *si;
+    TCGTempInfo *di;
+    TCGTempInfo *si;
     tcg_target_ulong mask;
     TCGOpcode new_op;
 
@@ -236,7 +221,7 @@ static void tcg_opt_gen_mov(TCGContext *s, TCGOp *op, TCGArg dst, TCGArg src)
     di->mask = mask;
 
     if (src_ts->type == dst_ts->type) {
-        struct tcg_temp_info *ni = ts_info(si->next_copy);
+        TCGTempInfo *ni = ts_info(si->next_copy);
 
         di->next_copy = si->next_copy;
         di->prev_copy = src_ts;
@@ -603,7 +588,6 @@ void tcg_optimize(TCGContext *s)
 {
     int nb_temps, nb_globals;
     TCGOp *op, *op_next, *prev_mb = NULL;
-    struct tcg_temp_info *infos;
     TCGTempSet temps_used;
 
     /* Array VALS has an element for each temp.
@@ -614,7 +598,6 @@ void tcg_optimize(TCGContext *s)
     nb_temps = s->nb_temps;
     nb_globals = s->nb_globals;
     bitmap_zero(temps_used.l, nb_temps);
-    infos = tcg_malloc(s, sizeof(struct tcg_temp_info) * nb_temps);
 
     QTAILQ_FOREACH_SAFE(op, &s->ops, link, op_next) {
         tcg_target_ulong mask, partmask, affected;
@@ -631,14 +614,14 @@ void tcg_optimize(TCGContext *s)
             for (i = 0; i < nb_oargs + nb_iargs; i++) {
                 TCGTemp *ts = arg_temp(op->args[i]);
                 if (ts) {
-                    init_ts_info(s, infos, &temps_used, ts);
+                    set_bit(temp_idx(s, ts), temps_used.l);
                 }
             }
         } else {
             nb_oargs = def->nb_oargs;
             nb_iargs = def->nb_iargs;
             for (i = 0; i < nb_oargs + nb_iargs; i++) {
-                init_arg_info(s, infos, &temps_used, op->args[i]);
+                set_bit(temp_idx(s, arg_temp(op->args[i])), temps_used.l);
             }
         }
 
@@ -648,6 +631,27 @@ void tcg_optimize(TCGContext *s)
             if (ts && ts_is_copy(ts)) {
                 op->args[i] = temp_arg(find_better_copy(s, ts));
             }
+        }
+
+        /* Unidbg: most operations are one of these, which nothing below
+           but their case in the last switch is for */
+        switch (opc) {
+        case INDEX_op_insn_start:
+            continue;
+        CASE_OP_32_64(movi):
+            tcg_opt_gen_movi(s, op, op->args[0], op->args[1]);
+            continue;
+        CASE_OP_32_64(mov):
+            tcg_opt_gen_mov(s, op, op->args[0], op->args[1]);
+            continue;
+        case INDEX_op_goto_tb:
+        case INDEX_op_exit_tb:
+        case INDEX_op_set_label:
+            forget_temps(s, &temps_used);
+            prev_mb = NULL;
+            continue;
+        default:
+            break;
         }
 
         /* For commutative operations make constant second argument */
@@ -1243,7 +1247,7 @@ void tcg_optimize(TCGContext *s)
                                            op->args[1], op->args[2]);
             if (tmp != 2) {
                 if (tmp) {
-                    bitmap_zero(temps_used.l, nb_temps);
+                    forget_temps(s, &temps_used);
                     op->opc = INDEX_op_br;
                     op->args[0] = op->args[3];
                 } else {
@@ -1326,7 +1330,7 @@ void tcg_optimize(TCGContext *s)
             if (tmp != 2) {
                 if (tmp) {
             do_brcond_true:
-                    bitmap_zero(temps_used.l, nb_temps);
+                    forget_temps(s, &temps_used);
                     op->opc = INDEX_op_br;
                     op->args[0] = op->args[5];
                 } else {
@@ -1342,7 +1346,7 @@ void tcg_optimize(TCGContext *s)
                 /* Simplify LT/GE comparisons vs zero to a single compare
                    vs the high word of the input.  */
             do_brcond_high:
-                bitmap_zero(temps_used.l, nb_temps);
+                forget_temps(s, &temps_used);
                 op->opc = INDEX_op_brcond_i32;
                 op->args[0] = op->args[1];
                 op->args[1] = op->args[3];
@@ -1368,7 +1372,7 @@ void tcg_optimize(TCGContext *s)
                     goto do_default;
                 }
             do_brcond_low:
-                bitmap_zero(temps_used.l, nb_temps);
+                forget_temps(s, &temps_used);
                 op->opc = INDEX_op_brcond_i32;
                 op->args[1] = op->args[2];
                 op->args[2] = op->args[4];
@@ -1488,7 +1492,7 @@ void tcg_optimize(TCGContext *s)
                block, otherwise we only trash the output args.  "mask" is
                the non-zero bits mask for the first output arg.  */
             if (def->flags & TCG_OPF_BB_END) {
-                bitmap_zero(temps_used.l, nb_temps);
+                forget_temps(s, &temps_used);
             } else {
         do_reset_output:
                 for (i = 0; i < nb_oargs; i++) {
@@ -1541,4 +1545,5 @@ void tcg_optimize(TCGContext *s)
             prev_mb = op;
         }
     }
+    forget_temps(s, &temps_used);
 }
