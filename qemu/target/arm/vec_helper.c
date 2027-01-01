@@ -1168,8 +1168,9 @@ void HELPER(NAME)(void *vd, void *vn, void *vm, uint32_t desc)          \
     intptr_t i, opr_sz = simd_oprsz(desc);                              \
     intptr_t count = opr_sz / sizeof(TYPE);                             \
     TYPE *d = vd, pairs[2 * 16 / sizeof(TYPE)];                         \
-    memcpy(pairs, vn, opr_sz);                                          \
-    memcpy(pairs + count, vm, opr_sz);                                  \
+    /* Unidbg: 16 bytes of a register, a copy of opr_sz bytes is a call */ \
+    memcpy(pairs, vn, 16);                                              \
+    memcpy(pairs + count, vm, 16);                                      \
     for (i = 0; i < count; ++i) {                                       \
         d[H(i)] = FUNC(pairs[H(2 * i)], pairs[H(2 * i + 1)]);           \
     }                                                                   \
