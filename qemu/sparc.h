@@ -1299,7 +1299,6 @@
 #define gen_helper_vfp_set_fpscr gen_helper_vfp_set_fpscr_sparc
 #define gen_helper_cpsr_read gen_helper_cpsr_read_sparc
 #define gen_helper_cpsr_write gen_helper_cpsr_write_sparc
-#define tlb_reset_dirty_by_vaddr tlb_reset_dirty_by_vaddr_sparc
 #define helper_stqcx_le_parallel helper_stqcx_le_parallel_sparc
 #define helper_stqcx_be_parallel helper_stqcx_be_parallel_sparc
 #define helper_compute_psr helper_compute_psr_sparc

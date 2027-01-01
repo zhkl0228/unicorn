@@ -1299,7 +1299,6 @@
 #define gen_helper_vfp_set_fpscr gen_helper_vfp_set_fpscr_mips64
 #define gen_helper_cpsr_read gen_helper_cpsr_read_mips64
 #define gen_helper_cpsr_write gen_helper_cpsr_write_mips64
-#define tlb_reset_dirty_by_vaddr tlb_reset_dirty_by_vaddr_mips64
 #define helper_stqcx_le_parallel helper_stqcx_le_parallel_mips64
 #define helper_stqcx_be_parallel helper_stqcx_be_parallel_mips64
 #define helper_mfc0_mvpcontrol helper_mfc0_mvpcontrol_mips64

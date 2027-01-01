@@ -1299,7 +1299,6 @@
 #define gen_helper_vfp_set_fpscr gen_helper_vfp_set_fpscr_ppc
 #define gen_helper_cpsr_read gen_helper_cpsr_read_ppc
 #define gen_helper_cpsr_write gen_helper_cpsr_write_ppc
-#define tlb_reset_dirty_by_vaddr tlb_reset_dirty_by_vaddr_ppc
 #define helper_stqcx_le_parallel helper_stqcx_le_parallel_ppc
 #define helper_stqcx_be_parallel helper_stqcx_be_parallel_ppc
 #define ppc_cpu_unrealize ppc_cpu_unrealize_ppc

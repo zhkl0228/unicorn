@@ -1558,6 +1558,108 @@ static void test_arm64_sve_context(void)
     OK(uc_close(other));
 }
 
+// Translated code stores to a page itself once it has written there. The page
+// gets code then, which the next store changes
+static void test_arm64_code_on_written_page(void)
+{
+    // str w1, [x0]; str w3, [x0, #4]; str w1, [x0]
+    // blr x0; mov w5, w2; str w4, [x0]; blr x0
+    const uint32_t code[] = {0xb9000001, 0xb9000403, 0xb9000001, 0xd63f0000,
+                             0x2a0203e5, 0xb9000004, 0xd63f0000};
+    const uint64_t page = 0x100000;
+
+    for (int perms = UC_PROT_WRITE; perms <= UC_PROT_ALL;
+         perms += UC_PROT_EXEC) { // executable later, or from the start
+        uc_engine *uc;
+        uint64_t x0 = page, x1 = 0x52800022; // mov w2, #1
+        uint64_t x3 = 0xd65f03c0;            // ret
+        uint64_t x4 = 0x52800042, x2, x5;    // mov w2, #2
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                        sizeof(code), UC_CPU_ARM64_A72);
+        OK(uc_mem_map(uc, page, 0x1000, perms | UC_PROT_READ));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X3, &x3));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X4, &x4));
+        OK(uc_emu_start(uc, code_start, code_start + 12, 0, 0));
+        OK(uc_mem_protect(uc, page, 0x1000, UC_PROT_ALL));
+        OK(uc_emu_start(uc, code_start + 12, code_start + sizeof(code), 0, 0));
+        OK(uc_reg_read(uc, UC_ARM64_REG_X5, &x5));
+        OK(uc_reg_read(uc, UC_ARM64_REG_X2, &x2));
+        TEST_CHECK(x5 == 1);
+        TEST_CHECK(x2 == 2);
+        OK(uc_close(uc));
+    }
+}
+
+static void test_arm64_count_bytes_cb(uc_engine *uc, uc_mem_type type,
+                                      uint64_t address, int size, int64_t value,
+                                      void *data)
+{
+    *(int *)data += size;
+}
+
+static bool test_arm64_unmapped_cb(uc_engine *uc, uc_mem_type type,
+                                   uint64_t address, int size, int64_t value,
+                                   void *data)
+{
+    return false;
+}
+
+// DC ZVA clears its block and no more, and a write hook hears of each byte,
+// also when the page has been written before
+static void test_arm64_dc_zva_on_written_page(void)
+{
+    const uint32_t code[] = {0xb9000001, 0xd50b7426}; // str w1, [x0]; dc zva, x6
+    const uint64_t page = 0x100000;
+
+    for (int perms = UC_PROT_WRITE; perms <= UC_PROT_ALL;
+         perms += UC_PROT_EXEC) {
+        uc_engine *uc;
+        uc_hook hook, unmapped;
+        uint8_t memory[0x1000];
+        uint64_t x0 = page, x1 = ~0ULL, x6 = page + 0x47;
+        int count = 0;
+
+        uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code,
+                        sizeof(code), UC_CPU_ARM64_A72);
+        OK(uc_mem_map(uc, page, 0x1000, perms | UC_PROT_READ));
+        OK(uc_hook_add(uc, &unmapped, UC_HOOK_MEM_WRITE_UNMAPPED,
+                       test_arm64_unmapped_cb, NULL, 1, 0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+        OK(uc_reg_write(uc, UC_ARM64_REG_X6, &x6));
+        for (int run = 0; run < 3; run++) {
+            if (run == 2) {
+                OK(uc_hook_add(uc, &hook, UC_HOOK_MEM_WRITE,
+                               test_arm64_count_bytes_cb, &count, 1, 0));
+                // what was translated without it does not call it
+                OK(uc_ctl_remove_cache(uc, code_start,
+                                       code_start + sizeof(code)));
+            }
+            memset(memory, 0xff, sizeof(memory));
+            OK(uc_mem_write(uc, page, memory, sizeof(memory)));
+            OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+            OK(uc_mem_read(uc, page, memory, sizeof(memory)));
+            for (int i = 0; i < (int)sizeof(memory); i++) {
+                if (!TEST_CHECK(memory[i] ==
+                                (i >= 0x40 && i < 0x80 ? 0 : 0xff))) {
+                    break;
+                }
+            }
+        }
+        TEST_CHECK(count == 4 + 64);
+        // and a fault is where the register points to
+        x6 = 0x200047;
+        OK(uc_reg_write(uc, UC_ARM64_REG_X6, &x6));
+        uc_assert_err(UC_ERR_WRITE_UNMAPPED,
+                      uc_emu_start(uc, code_start, code_start + sizeof(code), 0,
+                                   0));
+        OK(uc_close(uc));
+    }
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1600,4 +1702,7 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_sabd_overflow", test_arm64_sabd_overflow},
              {"test_arm64_fcvtzs_half_scalar", test_arm64_fcvtzs_half_scalar},
              {"test_arm64_sve_context", test_arm64_sve_context},
+             {"test_arm64_code_on_written_page", test_arm64_code_on_written_page},
+             {"test_arm64_dc_zva_on_written_page",
+              test_arm64_dc_zva_on_written_page},
              {NULL, NULL}};

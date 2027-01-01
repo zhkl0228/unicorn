@@ -1100,12 +1100,6 @@ void HELPER(dc_zva)(CPUARMState *env, uint64_t vaddr_in)
     ARMCPU *cpu = env_archcpu(env);
     uint64_t blocklen = 4 << cpu->dcz_blocksize;
     uint64_t vaddr = vaddr_in & ~(blocklen - 1);
-    /*
-     * Unidbg: every page of RAM keeps TLB_NOTDIRTY, as cpu_physical_memory_is_clean is always true, so
-     * tlb_vaddr_to_host never gives a page to store to: QEMU's TLB probing only stored 0 at vaddr_in and at the
-     * block, twice, before the stores below, and the write hooks heard of those as stores of their own. Store at
-     * vaddr_in first only where a store may fault, so that the fault is still at vaddr_in.
-     */
     unsigned mmu_idx = cpu_mmu_index(env, false);
     TCGMemOpIdx oi = make_memop_idx(MO_UB, mmu_idx);
     target_ulong paddr;
@@ -1113,6 +1107,18 @@ void HELPER(dc_zva)(CPUARMState *env, uint64_t vaddr_in)
     bool probed = false;
     int i;
 
+    /* Unidbg: a page that the translated code stores to itself, see notdirty_write, when no write hook is to hear of it */
+    void *host = HOOK_EXISTS(uc, UC_HOOK_MEM_WRITE) ? NULL : tlb_vaddr_to_host(env, vaddr, MMU_DATA_STORE, mmu_idx);
+    if (host) {
+        memset(host, 0, blocklen);
+        return;
+    }
+
+    /*
+     * Else QEMU's TLB probing would only store 0 at vaddr_in and at the block, twice, before the stores below, and the
+     * write hooks would hear of those as stores of their own. Store at vaddr_in first only where a store may fault, so
+     * that the fault is still at vaddr_in.
+     */
     if (!tlb_vaddr_to_paddr(env, vaddr_in, MMU_DATA_STORE, mmu_idx, &paddr) ||
             (mr = uc->memory_mapping(uc, paddr)) == NULL || !(mr->perms & UC_PROT_WRITE)) {
         helper_ret_stb_mmu(env, vaddr_in, 0, oi, GETPC());
