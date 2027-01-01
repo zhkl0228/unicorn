@@ -225,6 +225,8 @@ DEF(goto_ptr, 0, 1, 0,
 /* Unidbg: to the block for a PC and flags, see tcg_gen_goto_target */
 DEF(goto_target, 0, 2, 0,
     TCG_OPF_BB_EXIT | TCG_OPF_BB_END | TCG_OPF_64BIT | IMPL(TCG_TARGET_HAS_goto_target))
+/* Unidbg: the first operation of a block, see gen_tb_start. No register of the host is in use yet */
+DEF(check_exit, 0, 0, 0, IMPL(TCG_TARGET_HAS_check_exit))
 
 DEF(qemu_ld_i32, 1, TLADDR_ARGS, 1,
     TCG_OPF_CALL_CLOBBER | TCG_OPF_SIDE_EFFECTS)

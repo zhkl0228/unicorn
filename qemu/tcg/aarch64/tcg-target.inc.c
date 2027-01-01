@@ -2004,6 +2004,12 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
         tcg_out_goto_long(s, s->code_gen_goto_target);
         break;
 
+    case INDEX_op_check_exit:
+        tcg_out_ld(s, TCG_TYPE_I64, TCG_REG_TMP, TCG_AREG0, EXIT_REQUEST_OFS);
+        s->check_exit_branch = s->code_ptr;
+        tcg_out_insn(s, 3201, CBNZ, TCG_TYPE_I64, TCG_REG_TMP, 0);
+        break;
+
     case INDEX_op_br:
         tcg_out_goto_label(s, arg_label(a0));
         break;
@@ -3019,6 +3025,30 @@ QEMU_BUILD_BUG_ON(FRAME_SIZE >= (1 << 14));
 /* We're expecting to use a single ADDI insn.  */
 QEMU_BUILD_BUG_ON(FRAME_SIZE - PUSH_SIZE > 0xfff);
 
+/* Unidbg: see gen_tb_start. The helper returns to where the block goes on, with an address in its first instruction */
+static void tcg_out_check_exit(TCGContext *s)
+{
+    s->code_gen_check_exit = s->code_ptr;
+    tcg_out_movi(s, TCG_TYPE_PTR, TCG_REG_X0, (uintptr_t)s->uc);
+    tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_X1, UC_EXIT_AT_START);
+    tcg_out_movi(s, TCG_TYPE_PTR, TCG_REG_X16, (uintptr_t)HELPER(check_exit_request));
+    tcg_out_insn(s, 3207, BR, TCG_REG_X16);
+}
+
+static bool tcg_out_check_exit_slow_path(TCGContext *s)
+{
+    tcg_insn_unit *branch = s->check_exit_branch;
+
+    if (!reloc_pc19(branch, s->code_ptr)) {
+        return false;
+    }
+    /* Both are in the buffer of the code: B does not reach all of a large one */
+    tcg_out_movi(s, TCG_TYPE_PTR, TCG_REG_X16, (uintptr_t)s->code_gen_check_exit);
+    tcg_out_adr(s, TCG_REG_LR, branch + 1);
+    tcg_out_insn(s, 3207, BR, TCG_REG_X16);
+    return true;
+}
+
 #if TCG_TARGET_HAS_goto_target
 /* Unidbg: see tcg_gen_goto_target. X1 is the PC, and X2 has flags */
 static void tcg_out_goto_target(TCGContext *s)
@@ -3108,6 +3138,7 @@ static void tcg_target_qemu_prologue(TCGContext *s)
                  TCG_REG_SP, PUSH_SIZE, 0, 1);
     tcg_out_insn(s, 3207, RET, TCG_REG_LR);
 
+    tcg_out_check_exit(s);
 #if TCG_TARGET_HAS_goto_target
     tcg_out_goto_target(s);
 #endif

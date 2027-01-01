@@ -36,21 +36,21 @@ static inline void gen_tb_start(TCGContext *tcg_ctx, TranslationBlock *tb)
     TCGv_i32 tmp;
     TCGLabel *go_on = NULL;
 
-    // Unidbg: the helper is called when there is something to leave for, which the sign tells. No other temporary is
-    // alive yet, so the end of a BB does no harm
+    // Unidbg: the helper is called when there is something to leave for: icount_decr, see cpu_loop_exit_requested (its
+    // lower half is for -icount, so 0), or interrupt after it
     if (tcg_ctx->delay_slot_flag == NULL) {
-        TCGv_i32 request = tcg_temp_new_i32(tcg_ctx), interrupt = tcg_temp_new_i32(tcg_ctx);
-        puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
-        tcg_gen_ld_i32(tcg_ctx, request, tcg_ctx->cpu_env,
-                       offsetof(ArchCPU, neg.icount_decr.u32) - offsetof(ArchCPU, env)); // see cpu_loop_exit_requested
-        tcg_gen_ld8u_i32(tcg_ctx, interrupt, puc, offsetof(struct uc_struct, interrupt_request));
-        tcg_gen_shli_i32(tcg_ctx, interrupt, interrupt, 31);
-        tcg_gen_or_i32(tcg_ctx, request, request, interrupt);
+        TCGv_i64 request;
+
+        if (TCG_TARGET_HAS_check_exit) {
+            tcg_emit_op(tcg_ctx, INDEX_op_check_exit);
+            return;
+        }
+        // No other temporary is alive yet, so the end of a BB does no harm
+        request = tcg_temp_new_i64(tcg_ctx);
+        tcg_gen_ld_i64(tcg_ctx, request, tcg_ctx->cpu_env, EXIT_REQUEST_OFS);
         go_on = gen_new_label(tcg_ctx);
-        tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_GE, request, 0, go_on);
-        tcg_temp_free_i32(tcg_ctx, interrupt);
-        tcg_temp_free_i32(tcg_ctx, request);
-        tcg_temp_free_ptr(tcg_ctx, puc);
+        tcg_gen_brcondi_i64(tcg_ctx, TCG_COND_EQ, request, 0, go_on);
+        tcg_temp_free_i64(tcg_ctx, request);
     }
 
     puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);

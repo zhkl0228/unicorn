@@ -199,6 +199,9 @@ typedef uint64_t TCGRegSet;
 #ifndef TCG_TARGET_HAS_goto_target
 #define TCG_TARGET_HAS_goto_target      0
 #endif
+#ifndef TCG_TARGET_HAS_check_exit
+#define TCG_TARGET_HAS_check_exit       0
+#endif
 #ifndef TCG_TARGET_HAS_v64
 #define TCG_TARGET_HAS_v64              0
 #endif
@@ -655,6 +658,7 @@ struct TCGContext {
     void *code_gen_prologue;
     void *code_gen_epilogue;
     void *code_gen_goto_target; /* Unidbg: see tcg_gen_goto_target */
+    void *code_gen_check_exit;  /* Unidbg: calls HELPER(check_exit_request) for the start of a block */
     void *code_gen_buffer;
     void *initial_buffer;
     size_t initial_buffer_size;
@@ -677,6 +681,9 @@ struct TCGContext {
 #ifdef TCG_TARGET_NEED_POOL_LABELS
     struct TCGLabelPoolData *pool_labels;
 #endif
+
+    /* Unidbg: the branch of INDEX_op_check_exit to its slow path, which comes after the code of the block */
+    void *check_exit_branch;
 
     TCGv_i32 delay_slot_flag;
 

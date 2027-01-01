@@ -227,6 +227,9 @@ typedef struct CPUTLB {
 /* This will be used by TCG backends to compute offsets.  */
 #define TLB_MASK_TABLE_OFS(IDX) \
     ((int)offsetof(ArchCPU, neg.tlb.f[IDX]) - (int)offsetof(ArchCPU, env))
+/* Unidbg: both requests to leave at the start of a block */
+#define EXIT_REQUEST_OFS \
+    ((int)offsetof(ArchCPU, neg.icount_decr) - (int)offsetof(ArchCPU, env))
 
 /*
  * This structure must be placed in ArchCPU immediately
@@ -235,7 +238,9 @@ typedef struct CPUTLB {
 typedef struct CPUNegativeOffsetState {
     CPUTLB tlb;
     BranchTarget *branch_targets; /* Unidbg: those of CPUState */
-    IcountDecr icount_decr;
+    /* Unidbg: one load of 64 bits has both, see gen_tb_start */
+    IcountDecr icount_decr QEMU_ALIGNED(8);
+    uint32_t interrupt; /* see uc_emu_interrupt */
 } CPUNegativeOffsetState;
 
 #endif

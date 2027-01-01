@@ -95,6 +95,7 @@ typedef enum {
 #ifdef TARGET_ARM
 #define TCG_TARGET_HAS_goto_target      1
 #endif
+#define TCG_TARGET_HAS_check_exit       1
 /* Unidbg: instructions of a guest with A64, see tcg-target.opc.h */
 #if defined(TARGET_AARCH64) && (defined(__APPLE__) || defined(__linux__))
 #define TCG_TARGET_HAS_aa64_insn        1

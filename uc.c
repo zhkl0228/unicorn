@@ -1224,7 +1224,7 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     }
     uc->skip_sync_pc_on_exit = false;
     uc->stop_request = false;
-    uc->interrupt_request = false;
+    *uc->cpu->interrupt_ptr = 0;
     uc->interrupted = false;
     // Unidbg: a rerun of helper_uc_tracecode the emulation ended before
     uc->rerun = false;
@@ -1322,7 +1322,9 @@ UNICORN_EXPORT
 uc_err uc_emu_interrupt(uc_engine *uc)
 {
     // Taken by HELPER(check_exit_request) at the start of a TB: nothing else is shared with the thread that emulates
-    uc->interrupt_request = true;
+    if (uc->init_done) {
+        *uc->cpu->interrupt_ptr = 1;
+    }
     return UC_ERR_OK;
 }
 

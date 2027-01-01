@@ -2288,6 +2288,13 @@ static inline void tcg_out_op(TCGContext *s, TCGOpcode opc,
     case INDEX_op_goto_target:
         tcg_out_jmp(s, s->code_gen_goto_target);
         break;
+    case INDEX_op_check_exit:
+        tcg_out_modrm_offset(s, OPC_ARITH_EvIb + P_REXW, ARITH_CMP, TCG_AREG0, EXIT_REQUEST_OFS);
+        tcg_out8(s, 0);
+        tcg_out_opc(s, OPC_JCC_long + JCC_JNE, 0, 0, 0);
+        s->check_exit_branch = s->code_ptr;
+        tcg_out32(s, 0);
+        break;
     case INDEX_op_br:
         tcg_out_jxx(s, JCC_JMP, arg_label(a0), 0);
         break;
@@ -3684,6 +3691,28 @@ static const int tcg_target_callee_save_regs[] = {
      & ~(TCG_TARGET_STACK_ALIGN - 1))
 
 /* Generate global QEMU prologue and epilogue code */
+#if TCG_TARGET_HAS_check_exit
+/* Unidbg: see gen_tb_start. The helper returns to where the block goes on, with an address in its first instruction */
+static void tcg_out_check_exit(TCGContext *s)
+{
+    s->code_gen_check_exit = s->code_ptr;
+    tcg_out_movi(s, TCG_TYPE_PTR, tcg_target_call_iarg_regs[0], (uintptr_t)s->uc);
+    tcg_out_movi(s, TCG_TYPE_I32, tcg_target_call_iarg_regs[1], UC_EXIT_AT_START);
+    tcg_out_jmp(s, (tcg_insn_unit *)HELPER(check_exit_request));
+}
+
+static bool tcg_out_check_exit_slow_path(TCGContext *s)
+{
+    uint8_t *branch = s->check_exit_branch;
+
+    tcg_patch32(branch, s->code_ptr - branch - 4);
+    tcg_out_movi(s, TCG_TYPE_PTR, TCG_REG_RAX, (uintptr_t)(branch + 4));
+    tcg_out_push(s, TCG_REG_RAX);
+    tcg_out_jmp(s, s->code_gen_check_exit);
+    return true;
+}
+#endif
+
 #if TCG_TARGET_HAS_goto_target
 /* Unidbg: see tcg_gen_goto_target. RSI is the PC, and EDX has flags */
 static void tcg_out_goto_target(TCGContext *s)
@@ -3767,6 +3796,9 @@ static void tcg_target_qemu_prologue(TCGContext *s)
     }
     tcg_out_opc(s, OPC_RET, 0, 0, 0);
 
+#if TCG_TARGET_HAS_check_exit
+    tcg_out_check_exit(s);
+#endif
 #if TCG_TARGET_HAS_goto_target
     tcg_out_goto_target(s);
 #endif

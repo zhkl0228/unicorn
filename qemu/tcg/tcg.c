@@ -1174,6 +1174,8 @@ bool tcg_op_supported(TCGOpcode op)
         return TCG_TARGET_HAS_goto_ptr;
     case INDEX_op_goto_target:
         return TCG_TARGET_HAS_goto_target;
+    case INDEX_op_check_exit:
+        return TCG_TARGET_HAS_check_exit;
 
     case INDEX_op_mov_i32:
     case INDEX_op_movi_i32:
@@ -3775,6 +3777,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb)
 #ifdef TCG_TARGET_NEED_POOL_LABELS
     s->pool_labels = NULL;
 #endif
+    s->check_exit_branch = NULL;
 
 #ifndef NDEBUG
     if (is_log_level_active(CPU_LOG_TB_IN_ASM)) {
@@ -3860,6 +3863,11 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb)
     i = tcg_out_ldst_finalize(s);
     if (i < 0) {
         return i;
+    }
+#endif
+#if TCG_TARGET_HAS_check_exit
+    if (s->check_exit_branch != NULL && !tcg_out_check_exit_slow_path(s)) {
+        return -2;
     }
 #endif
 #ifdef TCG_TARGET_NEED_POOL_LABELS

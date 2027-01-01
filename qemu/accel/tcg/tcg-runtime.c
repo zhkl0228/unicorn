@@ -200,7 +200,7 @@ void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
 
     if (in_delay_slot == UC_EXIT_AT_START) {
         // Unidbg: not before the instruction of a rerun, whose hooks have run, see helper_uc_tracecode
-        interrupted = uc->interrupt_request && !uc->rerun && !cpu_loop_exit_requested(uc->cpu);
+        interrupted = cpu_neg(uc->cpu)->interrupt && !uc->rerun && !cpu_loop_exit_requested(uc->cpu);
         in_delay_slot = 0;
     }
     if (in_delay_slot == UC_EXIT_IN_INSN) {
@@ -214,7 +214,7 @@ void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
     }
 
     if (interrupted) {
-        uc->interrupt_request = false;
+        cpu_neg(uc->cpu)->interrupt = 0;
         uc->cpu->exception_index = EXCP_UC_INTERRUPT;
 #ifdef TARGET_ARM
         // As the return from an exception does: other code may run before this goes on
