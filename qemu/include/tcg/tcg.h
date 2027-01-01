@@ -199,6 +199,10 @@ typedef uint64_t TCGRegSet;
 #ifndef TCG_TARGET_HAS_goto_target
 #define TCG_TARGET_HAS_goto_target      0
 #endif
+/* Unidbg: whether the code of goto_tb is as tb_reset_jump leaves it */
+#ifndef TCG_TARGET_GOTO_TB_IS_RESET
+#define TCG_TARGET_GOTO_TB_IS_RESET     0
+#endif
 #ifndef TCG_TARGET_HAS_check_exit
 #define TCG_TARGET_HAS_check_exit       0
 #endif

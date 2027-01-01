@@ -1884,11 +1884,13 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
     tb->jmp_dest[1] = (uintptr_t)NULL;
 
     /* init original jump addresses which have been set during tcg_gen_code() */
-    if (tb->jmp_reset_offset[0] != TB_JMP_RESET_OFFSET_INVALID) {
-        tb_reset_jump(tb, 0);
-    }
-    if (tb->jmp_reset_offset[1] != TB_JMP_RESET_OFFSET_INVALID) {
-        tb_reset_jump(tb, 1);
+    if (!TCG_TARGET_GOTO_TB_IS_RESET) {
+        if (tb->jmp_reset_offset[0] != TB_JMP_RESET_OFFSET_INVALID) {
+            tb_reset_jump(tb, 0);
+        }
+        if (tb->jmp_reset_offset[1] != TB_JMP_RESET_OFFSET_INVALID) {
+            tb_reset_jump(tb, 1);
+        }
     }
 
     /* check next page if needed */
@@ -2240,8 +2242,11 @@ static bool tb_exec_is_locked(struct uc_struct *uc)
 
 static void tb_exec_change(struct uc_struct *uc, bool executable)
 {
-    jit_write_protect(executable);
-    uc->current_executable = executable;
+    /* Unidbg: the record is right from UC_INIT on, as callbacks run in JIT_CALLBACK_GUARD */
+    if (uc->current_executable != executable) {
+        jit_write_protect(executable);
+        uc->current_executable = executable;
+    }
 }
 #else /* not needed on non-Darwin platforms */
 static bool tb_exec_is_locked(struct uc_struct *uc)

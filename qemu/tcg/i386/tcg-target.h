@@ -137,6 +137,7 @@ extern bool have_avx2;
 #define TCG_TARGET_HAS_goto_target      1
 #endif
 #define TCG_TARGET_HAS_check_exit       (TCG_TARGET_REG_BITS == 64)
+#define TCG_TARGET_GOTO_TB_IS_RESET     1
 #define TCG_TARGET_HAS_direct_jump      1
 
 #if TCG_TARGET_REG_BITS == 64

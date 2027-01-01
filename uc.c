@@ -44,8 +44,13 @@ static uc_err uc_restore_latest_snapshot(uc_engine *uc);
 // relies on getting it back.
 static bool save_jit_state(uc_engine *uc)
 {
-    bool executable = thread_executable();
+    uint8_t mask = thread_mask();
+    bool executable = mask == 1;
 
+    if (mask == 0) {
+        // The state can not be read, see read_sprr_perm: make it the recorded one, which tb_exec_change relies on
+        jit_write_protect(false);
+    }
     uc->current_executable = executable;
     uc->nested += 1;
     return executable;
@@ -54,8 +59,10 @@ static bool save_jit_state(uc_engine *uc)
 static void restore_jit_state_to(uc_engine *uc, bool executable)
 {
     assert(uc->nested > 0);
-    jit_write_protect(executable);
-    uc->current_executable = executable;
+    if (uc->current_executable != executable) {
+        jit_write_protect(executable);
+        uc->current_executable = executable;
+    }
     uc->nested -= 1;
 }
 #else
@@ -502,6 +509,7 @@ uc_err uc_close(uc_engine *uc)
         free(uc);
         return UC_ERR_OK;
     }
+    bool jit_entry_state = save_jit_state(uc);
 
     uc->ram_cache_closing = true;
     // Flush all translation buffers or we leak memory allocated by MMU
@@ -572,6 +580,8 @@ uc_err uc_close(uc_engine *uc)
     g_free(uc->unused_pages);
 
     g_tree_destroy(uc->ctl_exits);
+
+    restore_jit_state(uc);
 
     // finally, free uc itself.
     memset(uc, 0, sizeof(*uc));
