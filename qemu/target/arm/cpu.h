@@ -569,6 +569,7 @@ typedef struct CPUARMState {
 
         /* We store these fpcsr fields separately for convenience.  */
         uint32_t qc[4] QEMU_ALIGNED(16);
+        uint32_t host_fpsr; /* Unidbg: see collect_host_fpsr, has FPSR.QC too */
         int vec_len;
         int vec_stride;
 
@@ -1425,6 +1426,9 @@ void vfp_set_fpscr(CPUARMState *env, uint32_t val);
 #define FPCR_FZ16   (1 << 19)   /* ARMv8.2+, FP16 flush-to-zero */
 #define FPCR_FZ     (1 << 24)   /* Flush-to-zero enable bit */
 #define FPCR_DN     (1 << 25)   /* Default NaN enable bit */
+#define FPCR_AHP    (1 << 26)   /* Alternative half-precision */
+/* Unidbg: what changes the results of instructions, see translate-a64-host.inc.c */
+#define FPCR_MODE   (FPCR_AHP | FPCR_DN | FPCR_FZ | (3 << 22) | FPCR_FZ16)
 #define FPCR_QC     (1 << 27)   /* Cumulative saturation bit */
 
 static inline uint32_t vfp_get_fpsr(CPUARMState *env)
@@ -3215,6 +3219,8 @@ FIELD(TBFLAG_A64, BT, 9, 1)
 FIELD(TBFLAG_A64, BTYPE, 10, 2)         /* Not cached. */
 FIELD(TBFLAG_A64, TBID, 12, 2)
 FIELD(TBFLAG_A64, UNPRIV, 14, 1)
+/* Unidbg: FPCR does not have the default mode, see translate-a64-host.inc.c */
+FIELD(TBFLAG_A64, FPCR, 15, 1)
 
 /**
  * cpu_mmu_index:

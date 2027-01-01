@@ -120,20 +120,24 @@ static inline void jit_write_protect(int enabled)
 #define JIT_CALLBACK_GUARD(x)                       \
 {                                                   \
     bool executable = uc->current_executable;       \
+    bool fpsr_live = leave_host_fpsr(uc);           \
     assert_executable(executable);                  \
     x;                                              \
     jit_write_protect(executable);                  \
     uc->current_executable = executable;            \
+    enter_host_fpsr(uc, fpsr_live);                 \
 }                                                   \
 
 
 #define JIT_CALLBACK_GUARD_VAR(var, x)                  \
 {                                                       \
     bool executable = uc->current_executable;           \
+    bool fpsr_live = leave_host_fpsr(uc);               \
     assert_executable(executable);                      \
     var = x;                                            \
     jit_write_protect(executable);                      \
     uc->current_executable = executable;                \
+    enter_host_fpsr(uc, fpsr_live);                     \
 }                                                       \
 
 
@@ -144,18 +148,20 @@ static inline void jit_write_protect(int enabled)
     return;
 }
 
-#define JIT_CALLBACK_GUARD(x) \
-{                             \
-    (void)uc;                 \
-    x;                        \
-}                             \
+#define JIT_CALLBACK_GUARD(x)               \
+{                                           \
+    bool fpsr_live = leave_host_fpsr(uc);   \
+    x;                                      \
+    enter_host_fpsr(uc, fpsr_live);         \
+}                                           \
 
 
-#define JIT_CALLBACK_GUARD_VAR(var, x)  \
-{                                       \
-    (void)uc;                           \
-    var = x;                            \
-}                                       \
+#define JIT_CALLBACK_GUARD_VAR(var, x)      \
+{                                           \
+    bool fpsr_live = leave_host_fpsr(uc);   \
+    var = x;                                \
+    enter_host_fpsr(uc, fpsr_live);         \
+}                                           \
 
 #endif
 

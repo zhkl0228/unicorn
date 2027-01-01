@@ -89,7 +89,7 @@ static uint32_t vfp_get_fpscr_from_host(CPUARMState *env)
     /* FZ16 does not generate an input denormal exception.  */
     i |= (get_float_exception_flags(&env->vfp.fp_status_f16)
           & ~float_flag_input_denormal);
-    return vfp_exceptbits_from_host(i);
+    return vfp_exceptbits_from_host(i) | (env->vfp.host_fpsr & 0x9f);
 }
 
 static void vfp_set_fpscr_to_host(CPUARMState *env, uint32_t val)
@@ -155,6 +155,7 @@ uint32_t HELPER(vfp_get_fpscr)(CPUARMState *env)
     fpscr |= vfp_get_fpscr_from_host(env);
 
     i = env->vfp.qc[0] | env->vfp.qc[1] | env->vfp.qc[2] | env->vfp.qc[3];
+    i |= env->vfp.host_fpsr & FPCR_QC;
     fpscr |= i ? FPCR_QC : 0;
 
     return fpscr;
@@ -202,6 +203,8 @@ void HELPER(vfp_set_fpscr)(CPUARMState *env, uint32_t val)
     env->vfp.qc[1] = 0;
     env->vfp.qc[2] = 0;
     env->vfp.qc[3] = 0;
+
+    env->vfp.host_fpsr = 0;
 }
 
 void vfp_set_fpscr(CPUARMState *env, uint32_t val)

@@ -193,6 +193,9 @@ typedef uint64_t TCGRegSet;
 #else
 #define TCG_TARGET_MAYBE_vec            1
 #endif
+#ifndef TCG_TARGET_HAS_aa64_insn
+#define TCG_TARGET_HAS_aa64_insn        0
+#endif
 #ifndef TCG_TARGET_HAS_goto_target
 #define TCG_TARGET_HAS_goto_target      0
 #endif
@@ -1139,6 +1142,9 @@ enum {
     TCG_OPF_NOT_PRESENT  = 0x20,
     /* Instruction operands are vectors.  */
     TCG_OPF_VECTOR       = 0x40,
+    /* Unidbg: instruction changes a status register of the host: it cannot be removed either, but it cannot trigger
+       exceptions.  */
+    TCG_OPF_STATUS       = 0x80,
 };
 
 typedef struct TCGOpDef {
@@ -1443,6 +1449,17 @@ void helper_le_stl_mmu(CPUArchState *env, target_ulong addr, uint32_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr);
 void helper_le_stq_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr);
+
+#if TCG_TARGET_HAS_aa64_insn
+/* Unidbg: 128 bits, as two accesses of 64 bits */
+typedef struct TCGUInt128 {
+    uint64_t low, high;
+} TCGUInt128;
+
+TCGUInt128 helper_le_ldo_mmu(CPUArchState *env, target_ulong addr, TCGMemOpIdx oi, uintptr_t retaddr);
+void helper_le_sto_mmu(CPUArchState *env, target_ulong addr, uint64_t low, uint64_t high, TCGMemOpIdx oi,
+                       uintptr_t retaddr);
+#endif
 void helper_be_stw_mmu(CPUArchState *env, target_ulong addr, uint16_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr);
 void helper_be_stl_mmu(CPUArchState *env, target_ulong addr, uint32_t val,

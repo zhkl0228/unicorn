@@ -5,50 +5,43 @@
 #ifndef TARGET_ARM_CRC32_HOST_H
 #define TARGET_ARM_CRC32_HOST_H
 
-#if defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))
+#include "host-features.h"
+
+#ifdef HOST_HAS_FEATURES
 
 static inline bool host_has_crc32(bool castagnoli)
 {
-#ifdef __APPLE__
-    return true;
-#else
-    static int has = -1;
-
-    if (has == -1) {
-        has = (qemu_getauxval(16 /* AT_HWCAP */) >> 7 /* HWCAP_CRC32 */) & 1;
-    }
-    return has;
-#endif
+    return host_has(HOST_CRC32);
 }
 
-#define HOST_CRC32(insn, width) __asm__(".arch_extension crc\n\t" insn " %w0, %w0, %" width "1" : "+r"(crc) : "r"(val))
+#define HOST_CRC32_INSN(insn, width) __asm__(".arch_extension crc\n\t" insn " %w0, %w0, %" width "1" : "+r"(crc) : "r"(val))
 
 static inline uint32_t host_crc32(uint32_t crc, uint64_t val, uint32_t bytes, bool castagnoli)
 {
     switch (bytes | castagnoli << 4) {
     case 1:
-        HOST_CRC32("crc32b", "w");
+        HOST_CRC32_INSN("crc32b", "w");
         break;
     case 2:
-        HOST_CRC32("crc32h", "w");
+        HOST_CRC32_INSN("crc32h", "w");
         break;
     case 4:
-        HOST_CRC32("crc32w", "w");
+        HOST_CRC32_INSN("crc32w", "w");
         break;
     case 8:
-        HOST_CRC32("crc32x", "x");
+        HOST_CRC32_INSN("crc32x", "x");
         break;
     case 1 | 1 << 4:
-        HOST_CRC32("crc32cb", "w");
+        HOST_CRC32_INSN("crc32cb", "w");
         break;
     case 2 | 1 << 4:
-        HOST_CRC32("crc32ch", "w");
+        HOST_CRC32_INSN("crc32ch", "w");
         break;
     case 4 | 1 << 4:
-        HOST_CRC32("crc32cw", "w");
+        HOST_CRC32_INSN("crc32cw", "w");
         break;
     default:
-        HOST_CRC32("crc32cx", "x");
+        HOST_CRC32_INSN("crc32cx", "x");
         break;
     }
     return crc;

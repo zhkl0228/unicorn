@@ -2747,6 +2747,8 @@ helper_exception_return \
 helper_sqrt_f16 \
 helper_dc_zva \
 helper_dc_zva_known_page \
+helper_le_ldo_mmu \
+helper_le_sto_mmu \
 read_raw_cp_reg \
 pmu_init \
 pmu_op_start \

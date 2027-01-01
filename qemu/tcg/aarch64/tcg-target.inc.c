@@ -139,6 +139,17 @@ static const char *target_parse_constraint(TCGArgConstraint *ct,
         ct->ct |= TCG_CT_REG;
         tcg_regset_set_reg(ct->u.regs, TCG_REG_X2);
         break;
+    case 'x': /* the lower advsimd registers */
+        ct->ct |= TCG_CT_REG;
+        ct->u.regs |= 0x0000ffff00000000ull;
+        break;
+    case 'a': /* V27 to V30, the last ones of tcg_target_reg_alloc_order */
+    case 'b':
+    case 'c':
+    case 'd':
+        ct->ct |= TCG_CT_REG;
+        tcg_regset_set_reg(ct->u.regs, TCG_REG_V27 + (ct_str[-1] - 'a'));
+        break;
     case 'w': /* advsimd registers */
         ct->ct |= TCG_CT_REG;
         ct->u.regs |= 0xffffffff00000000ull;
@@ -1614,7 +1625,23 @@ static bool tcg_out_qemu_ld_slow_path(TCGContext *s, TCGLabelQemuLdst *lb)
     tcg_out_mov(s, TARGET_LONG_BITS == 64, TCG_REG_X1, lb->addrlo_reg);
     tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_X2, oi);
     tcg_out_adr(s, TCG_REG_X3, lb->raddr);
+#if TCG_TARGET_HAS_aa64_insn
+    if (lb->type == TCG_TYPE_V128) {
+        tcg_out_call(s, (tcg_insn_unit *)helper_le_ldo_mmu);
+        tcg_out32(s, 0x9e670000 | TCG_REG_X0 << 5 | (lb->datalo_reg & 31)); /* fmov d, x0 */
+        tcg_out_insn(s, 3605, INS, 0, lb->datalo_reg, TCG_REG_X1, 0x18, 0); /* mov v.d[1], x1 */
+        tcg_out_goto(s, lb->raddr);
+        return true;
+    }
+#endif
     tcg_out_call(s, qemu_ld_helpers[opc & (MO_BSWAP | MO_SIZE)]);
+#if TCG_TARGET_HAS_aa64_insn
+    if (lb->type == TCG_TYPE_V64) {
+        tcg_out32(s, 0x9e670000 | TCG_REG_X0 << 5 | (lb->datalo_reg & 31)); /* fmov d, x0 */
+        tcg_out_goto(s, lb->raddr);
+        return true;
+    }
+#endif
     if (opc & MO_SIGN) {
         tcg_out_sxt(s, lb->type, size, lb->datalo_reg, TCG_REG_X0);
     } else {
@@ -1638,6 +1665,20 @@ static bool tcg_out_qemu_st_slow_path(TCGContext *s, TCGLabelQemuLdst *lb)
 
     tcg_out_mov(s, TCG_TYPE_PTR, TCG_REG_X0, TCG_AREG0);
     tcg_out_mov(s, TARGET_LONG_BITS == 64, TCG_REG_X1, lb->addrlo_reg);
+#if TCG_TARGET_HAS_aa64_insn
+    if (lb->type == TCG_TYPE_V128) {
+        tcg_out_insn(s, 3605, UMOV, 1, TCG_REG_X2, lb->datalo_reg, 8, 0);
+        tcg_out_insn(s, 3605, UMOV, 1, TCG_REG_X3, lb->datalo_reg, 0x18, 0);
+        tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_X4, oi);
+        tcg_out_adr(s, TCG_REG_X5, lb->raddr);
+        tcg_out_call(s, (tcg_insn_unit *)helper_le_sto_mmu);
+        tcg_out_goto(s, lb->raddr);
+        return true;
+    }
+    if (lb->type == TCG_TYPE_V64) {
+        tcg_out_insn(s, 3605, UMOV, size == MO_64, TCG_REG_X2, lb->datalo_reg, 1 << size, 0);
+    } else
+#endif
     /*
      * Unidbg: the helpers of byte and halfword stores take a uint8_t or a uint16_t, which Apple's ABI has the caller
      * extend: the bits of the register above the ones stored reached the values the write hooks were given
@@ -1682,14 +1723,13 @@ QEMU_BUILD_BUG_ON(offsetof(CPUTLBDescFast, table) != 8);
    the slow path. Generated code returns the host addend in X1,
    clobbers X0,X2,X3,TMP. */
 static void tcg_out_tlb_read(TCGContext *s, TCGReg addr_reg, MemOp opc,
-                             tcg_insn_unit **label_ptr, int mem_index,
+                             unsigned s_bits, tcg_insn_unit **label_ptr, int mem_index,
                              bool is_read)
 {
 #ifdef TARGET_ARM
     struct uc_struct *uc = s->uc;
 #endif
     unsigned a_bits = get_alignment_bits(opc);
-    unsigned s_bits = opc & MO_SIZE;
     unsigned a_mask = (1u << a_bits) - 1;
     unsigned s_mask = (1u << s_bits) - 1;
     TCGReg x3;
@@ -1849,7 +1889,7 @@ static void tcg_out_qemu_ld(TCGContext *s, TCGReg data_reg, TCGReg addr_reg,
     unsigned mem_index = get_mmuidx(oi);
     tcg_insn_unit *label_ptr;
 
-    tcg_out_tlb_read(s, addr_reg, memop, &label_ptr, mem_index, 1);
+    tcg_out_tlb_read(s, addr_reg, memop, memop & MO_SIZE, &label_ptr, mem_index, 1);
     tcg_out_qemu_ld_direct(s, memop, ext, data_reg,
                            TCG_REG_X1, otype, addr_reg);
     add_qemu_ldst_label(s, true, oi, ext, data_reg, addr_reg,
@@ -1874,7 +1914,7 @@ static void tcg_out_qemu_st(TCGContext *s, TCGReg data_reg, TCGReg addr_reg,
     unsigned mem_index = get_mmuidx(oi);
     tcg_insn_unit *label_ptr;
 
-    tcg_out_tlb_read(s, addr_reg, memop, &label_ptr, mem_index, 0);
+    tcg_out_tlb_read(s, addr_reg, memop, memop & MO_SIZE, &label_ptr, mem_index, 0);
     tcg_out_qemu_st_direct(s, memop, data_reg,
                            TCG_REG_X1, otype, addr_reg);
     add_qemu_ldst_label(s, false, oi, (memop & MO_SIZE)== MO_64,
@@ -1889,6 +1929,21 @@ static void tcg_out_qemu_st(TCGContext *s, TCGReg data_reg, TCGReg addr_reg,
     }
 #endif /* CONFIG_SOFTMMU */
 }
+
+#if TCG_TARGET_HAS_aa64_insn
+/* Unidbg: an access with a vector register, its size is 1 << s_bits. With memory hooks there is none of these. */
+static void tcg_out_qemu_ldst_vec(TCGContext *s, bool is_ld, TCGReg data_reg, TCGReg addr_reg, TCGMemOpIdx oi,
+                                  unsigned s_bits)
+{
+    uint32_t insn = 0x3c000000 | (s_bits == 4 ? 2u << 22 : s_bits << 30) | is_ld << 22;
+    tcg_insn_unit *label_ptr;
+
+    tcg_out_tlb_read(s, addr_reg, get_memop(oi), s_bits, &label_ptr, get_mmuidx(oi), is_ld);
+    tcg_out_ldst_r(s, insn, data_reg, TCG_REG_X1, TCG_TYPE_I64, addr_reg);
+    add_qemu_ldst_label(s, is_ld, oi, s_bits == 4 ? TCG_TYPE_V128 : TCG_TYPE_V64, data_reg, addr_reg, s->code_ptr,
+                        label_ptr);
+}
+#endif
 
 static void tcg_out_op(TCGContext *s, TCGOpcode opc,
                        const TCGArg args[TCG_MAX_OP_ARGS],
@@ -2211,6 +2266,12 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
     case INDEX_op_qemu_st_i64:
         tcg_out_qemu_st(s, REG0(0), a1, a2);
         break;
+#if TCG_TARGET_HAS_aa64_insn
+    case INDEX_op_aa64_qemu_ld:
+    case INDEX_op_aa64_qemu_st:
+        tcg_out_qemu_ldst_vec(s, opc == INDEX_op_aa64_qemu_ld, a0, a1, a2, args[3]);
+        break;
+#endif
 
     case INDEX_op_bswap64_i64:
         tcg_out_rev64(s, a0, a1);
@@ -2457,6 +2518,53 @@ static void tcg_out_vec_op(TCGContext *s, TCGOpcode opc,
     case INDEX_op_aa64_sshl_vec:
         tcg_out_insn(s, 3616, SSHL, is_q, vece, a0, a1, a2);
         break;
+    case INDEX_op_aa64_d_vec:
+        tcg_out32(s, a1 | (a0 & 31));
+        break;
+    case INDEX_op_aa64_dd_vec: /* a1 is a0 */
+        tcg_out32(s, a2 | (a0 & 31));
+        break;
+    case INDEX_op_aa64_tbl2_vec:
+    case INDEX_op_aa64_tbl3_vec:
+    case INDEX_op_aa64_tbl4_vec:
+    case INDEX_op_aa64_tbx2_vec:
+    case INDEX_op_aa64_tbx3_vec:
+    case INDEX_op_aa64_tbx4_vec: {
+        /* Vm is the last register */
+        int count = s->tcg_op_defs[opc].nb_iargs;
+
+        tcg_out32(s, args[1 + count] | (args[count] & 31) << 16 | (TCG_REG_V27 & 31) << 5 | (a0 & 31));
+        break;
+    }
+    case INDEX_op_aa64_fcsel_vec:
+        tcg_out_cmp(s, TCG_TYPE_I64, a1, 0, true);
+        tcg_out32(s, args[4] | (args[3] & 31) << 16 | tcg_cond_to_aarch64[args[5]] << 12 | (a2 & 31) << 5 | (a0 & 31));
+        break;
+    case INDEX_op_aa64_n_vec:
+    case INDEX_op_aa64_to_r_vec:
+    case INDEX_op_aa64_from_r_vec:
+        tcg_out32(s, a2 | (a1 & 31) << 5 | (a0 & 31));
+        break;
+    case INDEX_op_aa64_dn_vec: /* a1 is a0 */
+    case INDEX_op_aa64_dr_vec:
+        tcg_out32(s, args[3] | (a2 & 31) << 5 | (a0 & 31));
+        break;
+    case INDEX_op_aa64_nm_vec:
+    case INDEX_op_aa64_nm_low_vec:
+        tcg_out32(s, args[3] | (a2 & 31) << 16 | (a1 & 31) << 5 | (a0 & 31));
+        break;
+    case INDEX_op_aa64_dnm_vec: /* a1 is a0 */
+    case INDEX_op_aa64_dnm_low_vec:
+        tcg_out32(s, args[4] | (args[3] & 31) << 16 | (a2 & 31) << 5 | (a0 & 31));
+        break;
+    case INDEX_op_aa64_nma_vec:
+        tcg_out32(s, args[4] | (a2 & 31) << 16 | (args[3] & 31) << 10 | (a1 & 31) << 5 | (a0 & 31));
+        break;
+    case INDEX_op_aa64_fcmp_vec:
+        /* a2 is a1 for the comparison with 0, which has no Rm */
+        tcg_out32(s, args[3] | (args[3] & 8 ? 0 : (a2 & 31) << 16) | (a1 & 31) << 5);
+        tcg_out32(s, 0xd53b4200 | a0); /* mrs x, nzcv */
+        break;
     case INDEX_op_cmp_vec:
         {
             TCGCond cond = args[3];
@@ -2598,6 +2706,23 @@ static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
     static const TCGTargetOpDef lZ_l = { .args_ct_str = { "lZ", "l" } };
     static const TCGTargetOpDef r_r_r = { .args_ct_str = { "r", "r", "r" } };
     static const TCGTargetOpDef w_w_w = { .args_ct_str = { "w", "w", "w" } };
+    static const TCGTargetOpDef w_w_x = { .args_ct_str = { "w", "w", "x" } };
+    static const TCGTargetOpDef w_0_w = { .args_ct_str = { "w", "0", "w" } };
+    static const TCGTargetOpDef w_0_w_w = { .args_ct_str = { "w", "0", "w", "w" } };
+    static const TCGTargetOpDef w_0_w_x = { .args_ct_str = { "w", "0", "w", "x" } };
+    static const TCGTargetOpDef w = { .args_ct_str = { "w" } };
+    static const TCGTargetOpDef w_0 = { .args_ct_str = { "w", "0" } };
+    static const TCGTargetOpDef w_0_r = { .args_ct_str = { "w", "0", "r" } };
+    static const TCGTargetOpDef w_r_w_w = { .args_ct_str = { "w", "r", "w", "w" } };
+    static const TCGTargetOpDef w_a_b_w = { .args_ct_str = { "w", "a", "b", "w" } };
+    static const TCGTargetOpDef w_a_b_c_w = { .args_ct_str = { "w", "a", "b", "c", "w" } };
+    static const TCGTargetOpDef w_a_b_c_d_w = { .args_ct_str = { "w", "a", "b", "c", "d", "w" } };
+    static const TCGTargetOpDef w_0_a_b_w = { .args_ct_str = { "w", "0", "a", "b", "w" } };
+    static const TCGTargetOpDef w_0_a_b_c_w = { .args_ct_str = { "w", "0", "a", "b", "c", "w" } };
+    static const TCGTargetOpDef w_0_a_b_c_d_w = { .args_ct_str = { "w", "0", "a", "b", "c", "d", "w" } };
+    static const TCGTargetOpDef w_l = { .args_ct_str = { "w", "l" } };
+    static const TCGTargetOpDef r_w = { .args_ct_str = { "r", "w" } };
+    static const TCGTargetOpDef r_w_w = { .args_ct_str = { "r", "w", "w" } };
     static const TCGTargetOpDef w_w_wO = { .args_ct_str = { "w", "w", "wO" } };
     static const TCGTargetOpDef w_w_wN = { .args_ct_str = { "w", "w", "wN" } };
     static const TCGTargetOpDef w_w_wZ = { .args_ct_str = { "w", "w", "wZ" } };
@@ -2771,12 +2896,54 @@ static const TCGTargetOpDef *tcg_target_op_def(TCGOpcode op)
     case INDEX_op_sarv_vec:
     case INDEX_op_aa64_sshl_vec:
         return &w_w_w;
+    case INDEX_op_aa64_d_vec:
+        return &w;
+    case INDEX_op_aa64_dd_vec:
+        return &w_0;
+    case INDEX_op_aa64_dr_vec:
+        return &w_0_r;
+    case INDEX_op_aa64_fcsel_vec:
+        return &w_r_w_w;
+    case INDEX_op_aa64_tbl2_vec:
+        return &w_a_b_w;
+    case INDEX_op_aa64_tbl3_vec:
+        return &w_a_b_c_w;
+    case INDEX_op_aa64_tbl4_vec:
+        return &w_a_b_c_d_w;
+    case INDEX_op_aa64_tbx2_vec:
+        return &w_0_a_b_w;
+    case INDEX_op_aa64_tbx3_vec:
+        return &w_0_a_b_c_w;
+    case INDEX_op_aa64_tbx4_vec:
+        return &w_0_a_b_c_d_w;
+    case INDEX_op_aa64_qemu_ld:
+    case INDEX_op_aa64_qemu_st:
+        return &w_l;
+    case INDEX_op_aa64_nm_vec:
+        return &w_w_w;
+    case INDEX_op_aa64_nm_low_vec:
+        return &w_w_x;
+    case INDEX_op_aa64_nma_vec:
+        return &w_w_w_w;
+    case INDEX_op_aa64_dn_vec:
+        return &w_0_w;
+    case INDEX_op_aa64_dnm_vec:
+        return &w_0_w_w;
+    case INDEX_op_aa64_dnm_low_vec:
+        return &w_0_w_x;
+    case INDEX_op_aa64_to_r_vec:
+        return &r_w;
+    case INDEX_op_aa64_from_r_vec:
+        return &w_r;
+    case INDEX_op_aa64_fcmp_vec:
+        return &r_w_w;
     case INDEX_op_not_vec:
     case INDEX_op_neg_vec:
     case INDEX_op_abs_vec:
     case INDEX_op_shli_vec:
     case INDEX_op_shri_vec:
     case INDEX_op_sari_vec:
+    case INDEX_op_aa64_n_vec:
         return &w_w;
     case INDEX_op_ld_vec:
     case INDEX_op_st_vec:

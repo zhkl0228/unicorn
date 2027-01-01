@@ -19,6 +19,7 @@
  */
 
 #include "cpu.h"
+#include "host-features.h"
 #include "internals.h"
 #include "exec/exec-all.h"
 #include "sysemu/sysemu.h"
@@ -634,6 +635,9 @@ void arm_cpu_initfn(struct uc_struct *uc, CPUState *obj)
 
     env->uc = uc;
     cpu_set_cpustate_pointers(cpu);
+#if defined(TARGET_AARCH64) && defined(HOST_HAS_FEATURES)
+    uc->host_fpsr = &cpu->env.vfp.host_fpsr;
+#endif
     cpu->cp_regs = g_hash_table_new_full(g_int_hash, g_int_equal,
                                          g_free, cpreg_hashtable_data_destroy);
 

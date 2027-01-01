@@ -2536,7 +2536,7 @@ static void liveness_pass_1(TCGContext *s)
             /* Test if the operation can be removed because all
                its outputs are dead. We assume that nb_oargs == 0
                implies side effects */
-            if (!(def->flags & TCG_OPF_SIDE_EFFECTS) && nb_oargs != 0) {
+            if (!(def->flags & (TCG_OPF_SIDE_EFFECTS | TCG_OPF_STATUS)) && nb_oargs != 0) {
                 for (i = 0; i < nb_oargs; i++) {
                     if (arg_temp(op->args[i])->state != TS_DEAD) {
                         goto do_not_remove;

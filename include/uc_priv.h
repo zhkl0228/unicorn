@@ -465,6 +465,7 @@ struct uc_struct {
     uint64_t nested; // the nested level of all exposed API
     bool thread_executable_entry;
     bool current_executable;
+    bool host_fpsr_live; // Unidbg: see leave_host_fpsr
     bool skip_sync_pc_on_exit;
     // Keep existing hot-field offsets unchanged.
     uc_write_mem_t write_mem_host;
@@ -495,6 +496,7 @@ struct uc_struct {
     // Unidbg: SVE code was translated. Before that the registers of SVE only have the bits of the vector registers, which
     // the ones that contexts copy then are
     bool sve_used;
+    uint32_t *host_fpsr; // Unidbg: where collect_host_fpsr puts the exceptions, NULL without such instructions
     // Unidbg: by their addresses, none of them twice
     UnusedPages *unused_pages;
     size_t unused_count;
@@ -612,6 +614,68 @@ static inline uc_err break_translation_loop(uc_engine *uc)
     }
 
     return UC_ERR_OK;
+}
+
+/*
+ * Unidbg: instructions of an ARM guest for vectors and floating point run as they are on an arm64 host, so the FPSR of the
+ * host collects their exceptions. It has nothing else while host_fpsr_live is set. What is not the guest's, such as a
+ * callback, runs between leave_host_fpsr and enter_host_fpsr.
+ */
+#if defined(__aarch64__) && defined(__GNUC__)
+static inline uint64_t read_host_fpsr(void)
+{
+    uint64_t fpsr;
+
+    // without volatile two reads may become one
+    __asm__ volatile("mrs %0, fpsr" : "=r"(fpsr));
+    return fpsr;
+}
+
+static inline void write_host_fpsr(uint64_t fpsr)
+{
+    // the write is slow
+    if (read_host_fpsr() != fpsr) {
+        __asm__ volatile("msr fpsr, %0" : : "r"(fpsr));
+    }
+}
+#else
+static inline uint64_t read_host_fpsr(void)
+{
+    return 0;
+}
+
+static inline void write_host_fpsr(uint64_t fpsr)
+{
+}
+#endif
+
+static inline void collect_host_fpsr(struct uc_struct *uc)
+{
+    if (uc->host_fpsr_live) {
+        *uc->host_fpsr |= (uint32_t)read_host_fpsr();
+    }
+}
+
+static inline void clear_host_fpsr(struct uc_struct *uc)
+{
+    if (uc->host_fpsr_live) {
+        write_host_fpsr(0);
+    }
+}
+
+static inline bool leave_host_fpsr(struct uc_struct *uc)
+{
+    bool live = uc->host_fpsr_live;
+
+    collect_host_fpsr(uc);
+    uc->host_fpsr_live = false;
+    return live;
+}
+
+static inline void enter_host_fpsr(struct uc_struct *uc, bool live)
+{
+    uc->host_fpsr_live = live;
+    clear_host_fpsr(uc);
 }
 
 static inline void revert_uc_emu_stop(uc_engine *uc)

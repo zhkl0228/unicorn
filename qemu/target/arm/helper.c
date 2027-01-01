@@ -3884,14 +3884,18 @@ static uint64_t aa64_fpcr_read(CPUARMState *env, const ARMCPRegInfo *ri)
     return vfp_get_fpcr(env);
 }
 
+/* Unidbg: these are for the instructions, for which a part of FPSR is in the one of the host */
 static void aa64_fpcr_write(CPUARMState *env, const ARMCPRegInfo *ri,
                             uint64_t value)
 {
+    collect_host_fpsr(env->uc);
     vfp_set_fpcr(env, value);
+    clear_host_fpsr(env->uc);
 }
 
 static uint64_t aa64_fpsr_read(CPUARMState *env, const ARMCPRegInfo *ri)
 {
+    collect_host_fpsr(env->uc);
     return vfp_get_fpsr(env);
 }
 
@@ -3899,6 +3903,7 @@ static void aa64_fpsr_write(CPUARMState *env, const ARMCPRegInfo *ri,
                             uint64_t value)
 {
     vfp_set_fpsr(env, value);
+    clear_host_fpsr(env->uc);
 }
 
 static CPAccessResult aa64_daif_access(CPUARMState *env, const ARMCPRegInfo *ri,
@@ -4399,7 +4404,7 @@ static const ARMCPRegInfo v8_cp_reginfo[] = {
       .writefn = aa64_daif_write, .resetfn = arm_cp_reset_ignore },
     { .name = "FPCR", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 3, .opc2 = 0, .crn = 4, .crm = 4,
-      .access = PL0_RW, .type = ARM_CP_FPU | ARM_CP_SUPPRESS_TB_END,
+      .access = PL0_RW, .type = ARM_CP_FPU, /* Unidbg: hflags depend on it */
       .readfn = aa64_fpcr_read, .writefn = aa64_fpcr_write },
     { .name = "FPSR", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 3, .opc2 = 1, .crn = 4, .crm = 4,
@@ -11711,6 +11716,10 @@ static uint32_t rebuild_hflags_a64(CPUARMState *env, int el, int fp_el,
         }
         FIELD_DP32(flags, TBFLAG_A64, SVEEXC_EL, sve_el, flags);
         FIELD_DP32(flags, TBFLAG_A64, ZCR_LEN, zcr_len, flags);
+    }
+
+    if (env->vfp.xregs[ARM_VFP_FPSCR] & FPCR_MODE) {
+        FIELD_DP32(flags, TBFLAG_A64, FPCR, 1, flags);
     }
 
     sctlr = regime_sctlr(env, stage1);

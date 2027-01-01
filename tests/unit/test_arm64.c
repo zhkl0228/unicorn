@@ -1840,6 +1840,323 @@ static void test_arm64_crc32(void)
     OK(uc_close(uc));
 }
 
+static uc_engine *simd_setup(const uint32_t *code, size_t size)
+{
+    const uint64_t cpacr_el1 = 3 << 20;
+    uc_engine *uc;
+
+    uc_common_setup(&uc, UC_ARCH_ARM64, UC_MODE_ARM, (const char *)code, size, UC_CPU_ARM64_MAX);
+    OK(uc_reg_write(uc, UC_ARM64_REG_CPACR_EL1, &cpacr_el1));
+    return uc;
+}
+
+static uint64_t simd_low(uc_engine *uc, int reg)
+{
+    uint64_t value[2];
+
+    OK(uc_reg_read(uc, reg, value));
+    return value[0];
+}
+
+static void test_arm64_fpsr_hook(uc_engine *uc, uc_mem_type type, uint64_t address, int size, int64_t value,
+                                 void *user_data)
+{
+    volatile double zero = 0;
+    uint32_t fpsr;
+
+    OK(uc_reg_read(uc, UC_ARM64_REG_FPSR, &fpsr));
+    TEST_CHECK(fpsr == 0x08000010);
+    *(volatile double *)user_data = zero / zero; // IOC of the caller
+}
+
+// The exceptions are the ones of the guest's instructions, whatever a callback calculates
+static void test_arm64_fpsr(void)
+{
+    const uint32_t code[] = {
+        0x1e621820, // fdiv d0, d1, d2
+        0xd53b4420, // mrs x0, fpsr
+        0x4e230c63, // sqadd v3.16b, v3.16b, v3.16b
+        0x3dc00024, // ldr q4, [x1]
+        0x1e661825, // fdiv d5, d1, d6
+        0xd53b4422, // mrs x2, fpsr
+        0xd51b443f, // msr fpsr, xzr
+        0x1e612827, // fadd d7, d1, d1
+        0xd53b4423, // mrs x3, fpsr
+        0x1e621820, // fdiv d0, d1, d2
+    };
+    const double d1[] = {1, 0}, d2[] = {3, 0}, d6[] = {0, 0};
+    const uint64_t v3[] = {0x7f, 0}, x1 = code_start;
+    uc_engine *uc = simd_setup(code, sizeof(code));
+    double result;
+    uint64_t x0, x2, x3;
+    uint32_t fpsr, zero = 0;
+    uc_context *context;
+    uc_hook hook;
+
+    OK(uc_hook_add(uc, &hook, UC_HOOK_MEM_READ, test_arm64_fpsr_hook, &result, 1, 0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V1, d1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V2, d2));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V3, v3));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V6, d6));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X2, &x2));
+    OK(uc_reg_read(uc, UC_ARM64_REG_X3, &x3));
+    TEST_CHECK(x0 == 0x10);       // inexact
+    TEST_CHECK(x2 == 0x08000012); // and a division by 0, and the saturation
+    TEST_CHECK(x3 == 0);
+    OK(uc_reg_read(uc, UC_ARM64_REG_FPSR, &fpsr));
+    TEST_CHECK(fpsr == 0x10);
+
+    // a context has them too
+    OK(uc_context_alloc(uc, &context));
+    OK(uc_context_save(uc, context));
+    OK(uc_reg_write(uc, UC_ARM64_REG_FPSR, &zero));
+    OK(uc_reg_read(uc, UC_ARM64_REG_FPSR, &fpsr));
+    TEST_CHECK(fpsr == 0);
+    OK(uc_context_reg_read(context, UC_ARM64_REG_FPSR, &fpsr));
+    TEST_CHECK(fpsr == 0x10);
+    OK(uc_context_restore(uc, context));
+    OK(uc_reg_read(uc, UC_ARM64_REG_FPSR, &fpsr));
+    TEST_CHECK(fpsr == 0x10);
+    OK(uc_context_free(context));
+    OK(uc_close(uc));
+}
+
+static void test_arm64_fpcr_hook(uc_engine *uc, uint64_t address, uint32_t size, void *user_data)
+{
+    const uint32_t up = 1 << 22;
+
+    if (address == code_start) {
+        OK(uc_reg_write(uc, UC_ARM64_REG_FPCR, &up));
+    }
+}
+
+// The mode can change in a block, before it, and in a context
+static void test_arm64_fpcr(void)
+{
+    const uint32_t code[] = {
+        0x1e621823, // fdiv d3, d1, d2
+        0xd51b4400, // msr fpcr, x0
+        0x1e621824, // fdiv d4, d1, d2
+        0xd51b441f, // msr fpcr, xzr
+        0x1e621825, // fdiv d5, d1, d2
+    };
+    const uint32_t loop[] = {
+        0x14000001, // b .+4
+        0x1e621823, // fdiv d3, d1, d2
+    };
+    const double d1[] = {1, 0}, d2[] = {3, 0};
+    const uint64_t up = 1 << 22, near_ = 0x3fd5555555555555;
+    uint32_t fpcr;
+    uc_engine *uc = simd_setup(code, sizeof(code));
+    uc_context *context;
+    uc_hook hook;
+
+    OK(uc_reg_write(uc, UC_ARM64_REG_V1, d1));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V2, d2));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &up));
+    for (int i = 0; i < 2; i++) {
+        OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+        TEST_CHECK(simd_low(uc, UC_ARM64_REG_D3) == near_);
+        TEST_CHECK(simd_low(uc, UC_ARM64_REG_D4) == near_ + 1);
+        TEST_CHECK(simd_low(uc, UC_ARM64_REG_D5) == near_);
+    }
+
+    OK(uc_context_alloc(uc, &context));
+    OK(uc_context_save(uc, context));
+    fpcr = (uint32_t)up;
+    OK(uc_context_reg_write(context, UC_ARM64_REG_FPCR, &fpcr));
+    OK(uc_context_restore(uc, context));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    TEST_CHECK(simd_low(uc, UC_ARM64_REG_D3) == near_ + 1);
+    TEST_CHECK(simd_low(uc, UC_ARM64_REG_D5) == near_);
+    OK(uc_context_free(context));
+
+    OK(uc_reg_write(uc, UC_ARM64_REG_FPCR, &fpcr));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    TEST_CHECK(simd_low(uc, UC_ARM64_REG_D3) == near_ + 1);
+    fpcr = 0;
+    OK(uc_reg_write(uc, UC_ARM64_REG_FPCR, &fpcr));
+    OK(uc_emu_start(uc, code_start, code_start + 4, 0, 0));
+    TEST_CHECK(simd_low(uc, UC_ARM64_REG_D3) == near_);
+
+    // from a callback it is there in the next block
+    OK(uc_mem_write(uc, code_start, loop, sizeof(loop)));
+    OK(uc_ctl_remove_cache(uc, code_start, code_start + sizeof(loop)));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, test_arm64_fpcr_hook, NULL, 1, 0));
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(loop), 0, 0));
+    TEST_CHECK(simd_low(uc, UC_ARM64_REG_D3) == near_ + 1);
+    OK(uc_close(uc));
+}
+
+typedef struct {
+    int count;
+    uint64_t address[64];
+    int size[64];
+} Accesses;
+
+static void test_arm64_simd_access_hook(uc_engine *uc, uc_mem_type type, uint64_t address, int size, int64_t value,
+                                        void *user_data)
+{
+    Accesses *accesses = user_data;
+
+    accesses->address[accesses->count] = address;
+    accesses->size[accesses->count++] = size;
+}
+
+static bool test_arm64_simd_access_invalid(uc_engine *uc, uc_mem_type type, uint64_t address, int size, int64_t value,
+                                           void *user_data)
+{
+    test_arm64_simd_access_hook(uc, type, address, size, value, user_data);
+    return false;
+}
+
+// Accesses of 8 to 128 bits at all places of a page, with and without hooks
+static void test_arm64_simd_access(void)
+{
+    const uint32_t code[] = {
+        0x3dc00000, // ldr q0, [x0]
+        0x3d800020, // str q0, [x1]
+        0x4e208401, // add v1.16b, v0.16b, v0.16b
+        0xad400c02, // ldp q2, q3, [x0]
+        0xad010c22, // stp q2, q3, [x1, #32]
+        0x3d400004, // ldr b4, [x0]
+        0x7d400005, // ldr h5, [x0]
+        0xbd400006, // ldr s6, [x0]
+        0xfd400007, // ldr d7, [x0]
+        0x3d000044, // str b4, [x2]
+        0x7d000445, // str h5, [x2, #2]
+        0xbd000446, // str s6, [x2, #4]
+        0xfd000447, // str d7, [x2, #8]
+        0x4c402010, // ld1 {v16.16b-v19.16b}, [x0]
+        0x0c002070, // st1 {v16.8b-v19.8b}, [x3]
+    };
+    const uint64_t data = 0x200000;
+    uc_engine *uc = simd_setup(code, sizeof(code));
+    uint8_t in[64], out[64], ones[16];
+    Accesses accesses = {0};
+    uint64_t x0, x1, x2, x3, pc, value[2];
+    uc_hook hook;
+
+    for (int i = 0; i < 64; i++) {
+        in[i] = 0x81 + i * 3;
+    }
+    memset(ones, 0xff, sizeof(ones));
+    OK(uc_mem_map(uc, data, 0x4000, UC_PROT_READ | UC_PROT_WRITE));
+    for (int hooks = 0; hooks < 2; hooks++) {
+        if (hooks) {
+            OK(uc_hook_add(uc, &hook, UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, test_arm64_simd_access_hook, &accesses, 1,
+                           0));
+        }
+        for (int offset = 0; offset < 72; offset++) {
+            x0 = data + 0x1000 - offset;
+            x1 = data + 0x2000 - offset;
+            x2 = data + 0x3000 - offset;
+            x3 = data + 0x3100 + offset;
+            OK(uc_mem_write(uc, x0, in, sizeof(in)));
+            OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+            OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+            OK(uc_reg_write(uc, UC_ARM64_REG_X2, &x2));
+            OK(uc_reg_write(uc, UC_ARM64_REG_X3, &x3));
+            for (int i = 4; i < 8; i++) {
+                OK(uc_reg_write(uc, UC_ARM64_REG_V0 + i, ones));
+            }
+            accesses.count = 0;
+            OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+            TEST_CHECK(accesses.count == (hooks ? 32 : 0));
+            OK(uc_mem_read(uc, x1, out, 64));
+            TEST_CHECK(memcmp(out, in, 16) == 0 && memcmp(out + 32, in, 32) == 0);
+            OK(uc_mem_read(uc, x2, out, 16));
+            TEST_CHECK(out[0] == in[0] && memcmp(out + 2, in, 2) == 0 && memcmp(out + 4, in, 4) == 0 &&
+                       memcmp(out + 8, in, 8) == 0);
+            OK(uc_mem_read(uc, x3, out, 32));
+            TEST_CHECK(memcmp(out, in, 8) == 0 && memcmp(out + 8, in + 16, 8) == 0 &&
+                       memcmp(out + 16, in + 32, 8) == 0 && memcmp(out + 24, in + 48, 8) == 0);
+            for (int i = 0; i < 4; i++) { // the rest of the register is 0
+                memset(out, 0, 16);
+                memcpy(out, in, (size_t)1 << i);
+                OK(uc_reg_read(uc, UC_ARM64_REG_V4 + i, value));
+                TEST_CHECK(memcmp(value, out, 16) == 0);
+            }
+            OK(uc_reg_read(uc, UC_ARM64_REG_V1, value));
+            TEST_CHECK((uint8_t)value[0] == (uint8_t)(in[0] * 2) && value[1] >> 56 == (uint8_t)(in[15] * 2));
+        }
+        if (hooks) {
+            TEST_CHECK(accesses.address[0] == x0 && accesses.size[0] == 8);
+            TEST_CHECK(accesses.address[1] == x0 + 8 && accesses.size[1] == 8);
+            TEST_CHECK(accesses.address[2] == x1 && accesses.address[3] == x1 + 8);
+            OK(uc_hook_del(uc, hook));
+        }
+    }
+
+    // the second half is on a page that is not there, then on one that can not be written
+    OK(uc_hook_add(uc, &hook, UC_HOOK_MEM_INVALID, test_arm64_simd_access_invalid, &accesses, 1, 0));
+    accesses.count = 0;
+    x0 = data + 0x4000 - 8;
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_V0, ones));
+    uc_assert_err(UC_ERR_READ_UNMAPPED, uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    TEST_CHECK(accesses.count == 1 && accesses.address[0] == data + 0x4000 && accesses.size[0] == 8);
+    OK(uc_reg_read(uc, UC_ARM64_REG_V0, value));
+    TEST_CHECK(memcmp(value, ones, 16) == 0);
+    OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+    TEST_CHECK(pc == code_start);
+
+    accesses.count = 0;
+    x0 = data;
+    x1 = data + 0x3000 - 8;
+    OK(uc_reg_write(uc, UC_ARM64_REG_X0, &x0));
+    OK(uc_reg_write(uc, UC_ARM64_REG_X1, &x1));
+    OK(uc_mem_protect(uc, data + 0x3000, 0x1000, UC_PROT_READ));
+    uc_assert_err(UC_ERR_WRITE_PROT, uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    TEST_CHECK(accesses.count == 1 && accesses.address[0] == data + 0x3000 && accesses.size[0] == 8);
+    OK(uc_reg_read(uc, UC_ARM64_REG_PC, &pc));
+    TEST_CHECK(pc == code_start + 4);
+    OK(uc_close(uc));
+}
+
+// More values than the host has registers
+static void test_arm64_all_vector_registers(void)
+{
+    uint32_t code[96];
+    uint64_t expected[32][2], value[2];
+    uc_engine *uc;
+
+    for (int i = 0; i < 32; i++) {
+        code[i] = 0x4ee08400 | i << 16 | i << 5 | i;                         // add vi.2d, vi.2d, vi.2d
+        code[32 + i] = 0x6e201c00 | ((i + 7) % 32) << 16 | i << 5 | i;       // eor vi, vi, v(i + 7)
+        code[64 + i] = 0x4ee08400 | (i * 5 % 32) << 16 | (31 - i) << 5 | i;  // add vi.2d, v(31 - i).2d, v(i * 5).2d
+    }
+    uc = simd_setup(code, sizeof(code));
+    for (int i = 0; i < 32; i++) {
+        expected[i][0] = 0x0123456789abcdef * (i + 1);
+        expected[i][1] = 0xfedcba9876543210 * (i + 3);
+        OK(uc_reg_write(uc, UC_ARM64_REG_V0 + i, expected[i]));
+    }
+    OK(uc_emu_start(uc, code_start, code_start + sizeof(code), 0, 0));
+    for (int i = 0; i < 32; i++) {
+        expected[i][0] *= 2;
+        expected[i][1] *= 2;
+    }
+    for (int i = 0; i < 32; i++) {
+        expected[i][0] ^= expected[(i + 7) % 32][0];
+        expected[i][1] ^= expected[(i + 7) % 32][1];
+    }
+    for (int i = 0; i < 32; i++) {
+        uint64_t low = expected[31 - i][0] + expected[i * 5 % 32][0];
+        uint64_t high = expected[31 - i][1] + expected[i * 5 % 32][1];
+        expected[i][0] = low;
+        expected[i][1] = high;
+    }
+    for (int i = 0; i < 32; i++) {
+        OK(uc_reg_read(uc, UC_ARM64_REG_V0 + i, value));
+        TEST_CHECK(memcmp(value, expected[i], 16) == 0);
+    }
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_code_patching", test_arm64_code_patching},
              {"test_arm64_code_patching_count", test_arm64_code_patching_count},
@@ -1888,4 +2205,9 @@ TEST_LIST = {{"test_arm64_until", test_arm64_until},
              {"test_arm64_neon_cmp0_pairwise", test_arm64_neon_cmp0_pairwise},
              {"test_arm64_branch_targets", test_arm64_branch_targets},
              {"test_arm64_crc32", test_arm64_crc32},
+             {"test_arm64_fpsr", test_arm64_fpsr},
+             {"test_arm64_fpcr", test_arm64_fpcr},
+             {"test_arm64_simd_access", test_arm64_simd_access},
+             {"test_arm64_all_vector_registers",
+              test_arm64_all_vector_registers},
              {NULL, NULL}};

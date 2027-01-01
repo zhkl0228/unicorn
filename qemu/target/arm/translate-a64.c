@@ -34,6 +34,7 @@
 #include "exec/helper-gen.h"
 
 #include "translate-a64.h"
+#include "host-features.h"
 #include "qemu/atomic128.h"
 #include "kvm-consts.h"
 
@@ -959,6 +960,10 @@ static void do_gpr_ld(DisasContext *s,
                      iss_valid, iss_srt, iss_sf, iss_ar);
 }
 
+#if TCG_TARGET_HAS_aa64_insn
+static bool gen_host_ldst(DisasContext *s, bool is_ld, int reg, TCGv_i64 addr, int size);
+#endif
+
 /*
  * Store from FP register to memory
  */
@@ -966,7 +971,14 @@ static void do_fp_st(DisasContext *s, int srcidx, TCGv_i64 tcg_addr, int size)
 {
     TCGContext *tcg_ctx = s->uc->tcg_ctx;
     /* This writes the bottom N bits of a 128 bit wide vector to memory */
-    TCGv_i64 tmp = tcg_temp_new_i64(tcg_ctx);
+    TCGv_i64 tmp;
+
+#if TCG_TARGET_HAS_aa64_insn
+    if (gen_host_ldst(s, false, srcidx, tcg_addr, size)) {
+        return;
+    }
+#endif
+    tmp = tcg_temp_new_i64(tcg_ctx);
     tcg_gen_ld_i64(tcg_ctx, tmp, tcg_ctx->cpu_env, fp_reg_offset(s, srcidx, MO_64));
     if (size < 4) {
         tcg_gen_qemu_st_i64(tcg_ctx, tmp, tcg_addr, get_mem_index(s),
@@ -994,8 +1006,14 @@ static void do_fp_ld(DisasContext *s, int destidx, TCGv_i64 tcg_addr, int size)
 {
     TCGContext *tcg_ctx = s->uc->tcg_ctx;
     /* This always zero-extends and writes to a full 128 bit wide vector */
-    TCGv_i64 tmplo = tcg_temp_new_i64(tcg_ctx);
-    TCGv_i64 tmphi;
+    TCGv_i64 tmplo, tmphi;
+
+#if TCG_TARGET_HAS_aa64_insn
+    if (gen_host_ldst(s, true, destidx, tcg_addr, size)) {
+        return;
+    }
+#endif
+    tmplo = tcg_temp_new_i64(tcg_ctx);
 
     if (size < 4) {
         MemOp memop = s->be_data + size;
@@ -3728,6 +3746,13 @@ static void disas_ldst_multiple_struct(DisasContext *s, uint32_t insn)
 
     for (r = 0; r < rpt; r++) {
         int e;
+#if TCG_TARGET_HAS_aa64_insn
+        if (selem == 1 && endian == MO_LE &&
+                gen_host_ldst(s, !is_store, (rt + r) % 32, clean_addr, is_q ? 4 : 3)) {
+            tcg_gen_addi_i64(tcg_ctx, clean_addr, clean_addr, is_q ? 16 : 8);
+            continue;
+        }
+#endif
         for (e = 0; e < elements; e++) {
             int xs;
             for (xs = 0; xs < selem; xs++) {
@@ -5667,13 +5692,25 @@ static void disas_data_proc_reg(DisasContext *s, uint32_t insn)
     }
 }
 
+#if TCG_TARGET_HAS_aa64_insn
+#include "translate-a64-host.inc.c"
+#endif
+
 static void handle_fp_compare(DisasContext *s, int size,
                               unsigned int rn, unsigned int rm,
                               bool cmp_with_zero, bool signal_all_nans)
 {
     TCGContext *tcg_ctx = s->uc->tcg_ctx;
-    TCGv_i64 tcg_flags = tcg_temp_new_i64(tcg_ctx);
-    TCGv_ptr fpst = get_fpstatus_ptr(tcg_ctx, size == MO_16);
+    TCGv_i64 tcg_flags;
+    TCGv_ptr fpst;
+
+#if TCG_TARGET_HAS_aa64_insn
+    if (gen_host_fcmp(s, size, rn, rm, cmp_with_zero, signal_all_nans)) {
+        return;
+    }
+#endif
+    tcg_flags = tcg_temp_new_i64(tcg_ctx);
+    fpst = get_fpstatus_ptr(tcg_ctx, size == MO_16);
 
     if (size == MO_64) {
         TCGv_i64 tcg_vn, tcg_vm;
@@ -14456,6 +14493,11 @@ static void disas_data_proc_simd(DisasContext *s, uint32_t insn)
 /* C3.6 Data processing - SIMD and floating point */
 static void disas_data_proc_simd_fp(DisasContext *s, uint32_t insn)
 {
+#if TCG_TARGET_HAS_aa64_insn
+    if (gen_host_insn(s, insn)) {
+        return;
+    }
+#endif
     if (extract32(insn, 28, 1) == 1 && extract32(insn, 30, 1) == 0) {
         disas_data_proc_fp(s, insn);
     } else {
@@ -14692,6 +14734,10 @@ static void aarch64_tr_init_disas_context(DisasContextBase *dcbase,
     dc->bt = FIELD_EX32(tb_flags, TBFLAG_A64, BT);
     dc->btype = FIELD_EX32(tb_flags, TBFLAG_A64, BTYPE);
     dc->unpriv = FIELD_EX32(tb_flags, TBFLAG_A64, UNPRIV);
+    dc->fpcr = FIELD_EX32(tb_flags, TBFLAG_A64, FPCR);
+#if TCG_TARGET_HAS_aa64_insn
+    dc->host_regs_valid = 0;
+#endif
     dc->vec_len = 0;
     dc->vec_stride = 0;
     dc->cp_regs = arm_cpu->cp_regs;

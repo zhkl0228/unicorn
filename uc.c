@@ -1268,7 +1268,11 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
     }
 
     uint64_t removed = uc->tb_removed;
+    uint64_t host_fpsr = read_host_fpsr();
+    enter_host_fpsr(uc, uc->host_fpsr != NULL);
     uc->vm_start(uc);
+    leave_host_fpsr(uc);
+    write_host_fpsr(host_fpsr);
     uc->leave_requested = leave || uc->tb_removed != removed;
     uc->skip_sync_pc_on_exit = moved;
     uc->moved_pc = moved_pc;

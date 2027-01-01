@@ -87,6 +87,14 @@ typedef struct DisasContext {
     int8_t btype;
     /* Unidbg: the one that the branch at the end has stored */
     int8_t branch_btype;
+    /* Unidbg: FPCR does not have the default mode */
+    bool fpcr;
+#if TCG_TARGET_HAS_aa64_insn
+    /* Unidbg: temporaries with the values of vector registers, see translate-a64-host.inc.c */
+    uint32_t host_regs_valid;
+    TCGv_vec host_regs[32];
+    TCGOp *host_regs_op;
+#endif
     /* True if this page is guarded.  */
     bool guarded_page;
     /* Bottom two bits of XScale c15_cpar coprocessor access control reg */

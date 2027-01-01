@@ -2726,6 +2726,24 @@ void helper_le_stq_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
 }
 #endif
 
+#if TCG_TARGET_HAS_aa64_insn
+TCGUInt128 helper_le_ldo_mmu(CPUArchState *env, target_ulong addr, TCGMemOpIdx oi, uintptr_t retaddr)
+{
+    TCGUInt128 val;
+
+    val.low = helper_le_ldq_mmu(env, addr, oi, retaddr);
+    val.high = helper_le_ldq_mmu(env, addr + 8, oi, retaddr);
+    return val;
+}
+
+void helper_le_sto_mmu(CPUArchState *env, target_ulong addr, uint64_t low, uint64_t high, TCGMemOpIdx oi,
+                       uintptr_t retaddr)
+{
+    helper_le_stq_mmu(env, addr, low, oi, retaddr);
+    helper_le_stq_mmu(env, addr + 8, high, oi, retaddr);
+}
+#endif
+
 void helper_be_stq_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
                        TCGMemOpIdx oi, uintptr_t retaddr)
 {

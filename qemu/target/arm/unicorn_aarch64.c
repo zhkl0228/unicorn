@@ -408,6 +408,8 @@ uc_err reg_write(void *_env, int mode, unsigned int regid, const void *value,
         case UC_ARM64_REG_FPCR:
             CHECK_REG_TYPE(uint32_t);
             vfp_set_fpcr(env, *(uint32_t *)value);
+            /* Unidbg: of a context there is less than arm_rebuild_hflags looks at */
+            FIELD_DP32(env->hflags, TBFLAG_A64, FPCR, (*(uint32_t *)value & FPCR_MODE) != 0, env->hflags);
             break;
         case UC_ARM64_REG_FPSR:
             CHECK_REG_TYPE(uint32_t);
